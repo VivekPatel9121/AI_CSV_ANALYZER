@@ -163,19 +163,21 @@ def automatic_clean(source: pd.DataFrame, outlier_strategy: str = "cap") -> tupl
                 fill = "Unknown"
             df[column] = series.fillna(fill)
             actions[str(column)] = f"Filled {missing_count} missing value(s) with {'mode' if low_cardinality else 'Unknown'}"
-        if not identifier and not date_like and (pd.api.types.is_object_dtype(df[column].dtype) or pd.api.types.is_string_dtype(df[column].dtype)):
+        protected_text_column = any(part in label for part in ("id", "sku", "email", "code", "url"))
+        if not identifier and not date_like and not protected_text_column and (pd.api.types.is_object_dtype(df[column].dtype) or pd.api.types.is_string_dtype(df[column].dtype)):
             vals = df[column].dropna().astype(str)
+            standardizable = vals[~vals.str.contains(r"@|://", regex=True)]
             if "name" in label:
-                canonical = vals.str.title()
+                canonical = standardizable.str.title()
             else:
-                folded = vals.str.casefold()
+                folded = standardizable.str.casefold()
                 canonical_map = {}
-                for key, group in vals.groupby(folded):
+                for key, group in standardizable.groupby(folded):
                     counts = group.value_counts()
                     top = counts[counts == counts.max()].index.tolist()
                     canonical_map[key] = top[0] if len(top) == 1 else str(top[0]).title()
-                canonical = vals.map(lambda x: canonical_map.get(x.casefold(), x))
-            df[column] = df[column].map(lambda x: canonical_map.get(str(x).casefold(), x) if isinstance(x, str) and "name" not in label else (x.title() if isinstance(x, str) and "name" in label else x))
+                canonical = standardizable.map(lambda x: canonical_map.get(x.casefold(), x))
+            df.loc[canonical.index, column] = canonical
         details[str(column)] = {"missing_before": int(source[column].isna().sum()) if column in source else 0, "missing_after": int(df[column].isna().sum()) if column in df else 0, "data_type": str(df[column].dtype) if column in df else str(source[column].dtype), "action": actions.get(str(column), "No changes needed")}
 
     from backend.api.cleaning import _quality_report

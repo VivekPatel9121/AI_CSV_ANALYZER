@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from backend.api.cleaning import _formula_safe_dataframe, _read_dataframe
+from backend.api.cleaning import _apply_operations, _formula_safe_dataframe, _read_dataframe
 from backend.services.data_cleaner import automatic_clean, changed_cells, parse_number
 
 
@@ -41,6 +41,32 @@ def test_all_requested_placeholder_spellings_are_recognized_and_reported():
     cleaned, report = automatic_clean(pd.DataFrame({"City": placeholders + ["Paris"]}))
     assert report["placeholders_converted"] == len(placeholders)
     assert cleaned["City"].eq("Paris").all()
+
+
+def test_standardize_text_skips_identifiers_emails_and_urls():
+    source = pd.DataFrame({
+        "Name": ["alice smith", "ALICE@EXAMPLE.COM", "HTTP://EXAMPLE.COM/PATH"],
+        "Email Address": ["ALICE@EXAMPLE.COM"] * 3,
+        "Product SKU": ["ab-123"] * 3,
+        "Source Code": ["ab-cd"] * 3,
+        "Website URL": ["http://example.com/Path"] * 3,
+        "Customer ID": ["abc-123"] * 3,
+    })
+    manual = _apply_operations(source, {"standardize_text": True})
+    assert manual["Name"].tolist() == ["Alice Smith", "ALICE@EXAMPLE.COM", "HTTP://EXAMPLE.COM/PATH"]
+    assert manual["Email Address"].eq("ALICE@EXAMPLE.COM").all()
+    assert manual["Product SKU"].eq("ab-123").all()
+    assert manual["Source Code"].eq("ab-cd").all()
+    assert manual["Website URL"].eq("http://example.com/Path").all()
+    assert manual["Customer ID"].eq("abc-123").all()
+
+    automatic, _ = automatic_clean(source)
+    assert automatic["Name"].tolist() == ["Alice Smith", "ALICE@EXAMPLE.COM", "HTTP://EXAMPLE.COM/PATH"]
+    assert automatic["Email Address"].eq("ALICE@EXAMPLE.COM").all()
+    assert automatic["Product SKU"].eq("ab-123").all()
+    assert automatic["Source Code"].eq("ab-cd").all()
+    assert automatic["Website URL"].eq("http://example.com/Path").all()
+    assert automatic["Customer ID"].eq("abc-123").all()
 
 
 def test_changed_cells_are_capped_at_two_hundred():

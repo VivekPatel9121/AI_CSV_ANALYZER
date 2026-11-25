@@ -315,7 +315,12 @@ def _apply_operations(source: pd.DataFrame, operations: dict) -> pd.DataFrame:
             df[column] = df[column].map(lambda value: value.strip() if isinstance(value, str) else value)
     if operations.get("standardize_text"):
         for column in text_columns:
-            df[column] = df[column].map(lambda value: value.strip().title() if isinstance(value, str) else value)
+            if any(part in str(column).casefold() for part in ("id", "sku", "email", "code", "url")):
+                continue
+            df[column] = df[column].map(
+                lambda value: value if isinstance(value, str) and ("@" in value or "://" in value)
+                else (value.strip().title() if isinstance(value, str) else value)
+            )
 
     for column, mapping in operations.get("replace_values", {}).items():
         if column in df.columns and isinstance(mapping, dict):
