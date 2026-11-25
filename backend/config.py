@@ -93,6 +93,9 @@ class Settings:
         self.rate_limit_window_seconds: int = _as_int(
             os.getenv("RATE_LIMIT_WINDOW_SECONDS"), 60
         )
+        self.auth_rate_limit_max_requests: int = _as_int(
+            os.getenv("AUTH_RATE_LIMIT_MAX_REQUESTS"), 10
+        )
 
         # Auth / admin bootstrap
         self.auth_required: bool = _as_bool(os.getenv("AUTH_REQUIRED"), True)

@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.config import settings
 from backend.database.database import SessionLocal, init_db
 from backend.utils.logging import get_logger, setup_logging
-from backend.utils.security import is_loopback_address, rate_limiter, verify_app_access_token
+from backend.utils.security import auth_rate_limiter, is_loopback_address, rate_limiter, verify_app_access_token
 
 setup_logging()
 logger = get_logger("main")
@@ -54,6 +54,7 @@ def create_app() -> FastAPI:
             except asyncio.CancelledError:
                 pass
             rate_limiter.reset()
+            auth_rate_limiter.reset()
             logger.info("AI CSV Analyzer shutdown complete")
 
     app = FastAPI(

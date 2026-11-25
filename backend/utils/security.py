@@ -79,7 +79,7 @@ def get_api_key_or_raise(api_key: str | None) -> str:
     return key
 
 # --------------------------------------------------------------------------- #
-# Simple in-memory per-IP rate limiter
+# Simple in-memory rate limiters
 # --------------------------------------------------------------------------- #
 class InMemoryRateLimiter:
     """Sliding-window rate limiter keyed by IP address."""
@@ -107,10 +107,24 @@ class InMemoryRateLimiter:
 rate_limiter = InMemoryRateLimiter(
     settings.rate_limit_max_requests, settings.rate_limit_window_seconds
 )
+auth_rate_limiter = InMemoryRateLimiter(
+    settings.auth_rate_limit_max_requests, settings.rate_limit_window_seconds
+)
 
 async def enforce_auth_rate_limit(request: Request) -> None:
-    """Apply the existing per-IP limiter to authentication attempts."""
-    await enforce_rate_limit(request)
+    """Limit authentication attempts by client IP and submitted identifier."""
+    if not settings.rate_limit_enabled:
+        return
+    client = request.client.host if request.client else "unknown"
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        payload = {}
+    identifier = str(payload.get("identifier", "")).strip().lower() if isinstance(payload, dict) else ""
+    key = f"{client}:{identifier}"
+    if not auth_rate_limiter.check(key):
+        logger.warning("Authentication rate limit exceeded for %s", client)
+        raise _rate_limit_error()
 
 
 async def enforce_rate_limit(request: Request) -> None:
@@ -118,12 +132,18 @@ async def enforce_rate_limit(request: Request) -> None:
     if not settings.rate_limit_enabled:
         return
     client = request.client.host if request.client else "unknown"
-    if not rate_limiter.check(client):
+    user_id = getattr(request.state, "user_id", None)
+    key = f"user:{user_id}" if user_id is not None else f"ip:{client}"
+    if not rate_limiter.check(key):
         logger.warning("Rate limit exceeded for %s", client)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={
-                "code": "RATE_LIMITED",
-                "message": "Too many requests. Please slow down and try again shortly.",
-            },
-        )
+        raise _rate_limit_error()
+
+
+def _rate_limit_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail={
+            "code": "RATE_LIMITED",
+            "message": "Too many requests. Please slow down and try again shortly.",
+        },
+    )
