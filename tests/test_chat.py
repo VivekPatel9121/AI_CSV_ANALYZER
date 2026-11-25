@@ -140,6 +140,18 @@ def test_chat_history_and_followups(client, monkeypatch):
     assert len(history.json()["messages"]) == 4
 
 
+def test_chat_with_wrong_session_id_returns_404(client, monkeypatch):
+    monkeypatch.setattr("backend.api.chat.GroqClient", FakeGroqClient)
+    dataset_id = _make_dataset(client)
+    response = client.post(
+        "/api/chat",
+        json={"dataset_id": dataset_id, "message": "hello", "session_id": 999999},
+        headers={"X-Groq-API-Key": "groq-test-key"},
+    )
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
 def test_ai_insights_require_key(client):
     dataset_id = _make_dataset(client)
     response = client.post("/api/ai/insights", json={"dataset_id": dataset_id})

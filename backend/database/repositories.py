@@ -213,10 +213,9 @@ def list_reports(db: Session, dataset_id: int | None = None, limit: int = 20, ow
 def get_or_create_chat_session(db: Session, dataset_id: int, session_id: int | None) -> ChatSession:
     if session_id is not None:
         session = db.get(ChatSession, session_id)
-        if session is not None:
-            if session.dataset_id != dataset_id:
-                raise NotFoundError("Chat session does not belong to this dataset")
-            return session
+        if session is None or session.dataset_id != dataset_id:
+            raise NotFoundError("Chat session not found")
+        return session
     chat_session = ChatSession(dataset_id=dataset_id, updated_at=_now())
     db.add(chat_session)
     db.commit()

@@ -115,7 +115,10 @@ def chat(
     ensure_dataset_access(dataset, request)
 
     # Get or create chat session for THIS dataset
-    chat_session = repo.get_or_create_chat_session(db, body.dataset_id, body.session_id)
+    try:
+        chat_session = repo.get_or_create_chat_session(db, body.dataset_id, body.session_id)
+    except repo.NotFoundError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
     # Load recent history for THIS session only
     history_records = repo.list_chat_messages(db, chat_session, limit=settings.chat_history_limit)
