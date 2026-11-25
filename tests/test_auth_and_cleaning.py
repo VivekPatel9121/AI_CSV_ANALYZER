@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from backend.config import settings
 from backend.database.database import SessionLocal
@@ -215,6 +216,23 @@ def test_cleaning_flow_works_for_auth_user(client):
     assert download.status_code == 200
     assert download.headers["content-type"].startswith("text/csv")
 
+    first_analysis = client.post(f"/api/cleaning/{job_id}/analyze", headers={"Authorization": f"Bearer {token}"})
+    second_analysis = client.post(f"/api/cleaning/{job_id}/analyze", headers={"Authorization": f"Bearer {token}"})
+    assert first_analysis.status_code == 200, first_analysis.text
+    assert second_analysis.status_code == 200, second_analysis.text
+    from backend.database.database import SessionLocal
+    from backend.database.models import Dataset
+    with SessionLocal() as db:
+        first_dataset = db.get(Dataset, first_analysis.json()["data"]["dataset_id"])
+        second_dataset = db.get(Dataset, second_analysis.json()["data"]["dataset_id"])
+        first_path = Path(first_dataset.file_path)
+        second_path = Path(second_dataset.file_path)
+    assert first_path != second_path
+    assert first_path.is_file() and second_path.is_file()
+    assert client.delete(f"/api/datasets/{first_analysis.json()['data']['dataset_id']}").status_code == 200
+    assert not first_path.exists()
+    assert second_path.is_file()
+
 
 def test_guest_cleaning_is_private_and_purged_on_logout(client):
     first_guest = client.post("/api/auth/guest", json={})
@@ -259,6 +277,40 @@ def test_guest_cleaning_is_private_and_purged_on_logout(client):
     assert client.get("/api/auth/me", headers=first_headers).status_code == 401
 
     client.post("/api/auth/logout", headers=second_headers)
+
+
+def test_cleaning_analyze_failure_removes_dataset_and_copy(client, monkeypatch):
+    from backend.database.models import Dataset
+    from backend.services.csv_analyzer import CsvAnalysisError
+
+    registered = client.post("/api/auth/register", json={
+        "full_name": "Analyze Failure User",
+        "username": "analyze_failure_user",
+        "email": "analyze_failure_user@example.com",
+        "password": "secret123",
+        "confirm_password": "secret123",
+    })
+    headers = {"Authorization": f"Bearer {registered.json()['token']}"}
+    uploaded = client.post(
+        "/api/cleaning/upload",
+        files={"file": ("failure.csv", b"Name,Value\nA,1\n", "text/csv")},
+        headers=headers,
+    )
+    job_id = uploaded.json()["data"]["job_id"]
+    applied = client.post(f"/api/cleaning/{job_id}/apply", json={}, headers=headers)
+    assert applied.status_code == 200
+    files_before = set(settings.upload_dir.iterdir())
+
+    def fail_analysis(_db, _dataset):
+        raise CsvAnalysisError("ANALYSIS_FAILED", "Could not analyze this cleaned file.")
+
+    monkeypatch.setattr("backend.api.datasets.run_analysis_pipeline", fail_analysis)
+    response = client.post(f"/api/cleaning/{job_id}/analyze", headers=headers)
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "ANALYSIS_FAILED"
+    assert set(settings.upload_dir.iterdir()) == files_before
+    with SessionLocal() as db:
+        assert db.query(Dataset).filter(Dataset.owner_id == registered.json()["user"]["id"]).count() == 0
 
 
 def test_local_admin_password_reset_revokes_existing_sessions(monkeypatch):

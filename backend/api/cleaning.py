@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pandas as pd
@@ -561,15 +562,25 @@ def analyze_cleaned_dataset(job_id: int, request: Request, db: Session = Depends
     if not cleaned_path.exists():
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Cleaned CSV not generated yet."})
     from backend.api.datasets import run_analysis_pipeline
+    from backend.services.csv_analyzer import CsvAnalysisError
+
+    analyzed_filename = generate_storage_filename(record.original_filename)
+    analyzed_path = resolve_safe_path(settings.upload_dir, analyzed_filename)
+    shutil.copyfile(cleaned_path, analyzed_path)
     dataset = repo.create_dataset(
         db,
-        filename=cleaned_path.name,
+        filename=analyzed_filename,
         original_filename=record.original_filename,
-        file_path=str(cleaned_path),
-        file_size=cleaned_path.stat().st_size,
+        file_path=str(analyzed_path),
+        file_size=analyzed_path.stat().st_size,
         content_hash="",
         is_demo=False,
         owner_id=user.id,
     )
-    analysis = run_analysis_pipeline(db, dataset)
+    try:
+        analysis = run_analysis_pipeline(db, dataset)
+    except CsvAnalysisError as exc:
+        repo.delete_dataset(db, dataset.id)
+        analyzed_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail={"code": exc.code, "message": exc.message}) from exc
     return {"success": True, "data": {"dataset_id": dataset.id, "analysis_status": dataset.analysis_status, "summary": analysis.get("summary", "")}}
