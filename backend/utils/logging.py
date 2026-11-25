@@ -13,18 +13,6 @@ from backend.config import settings
 
 _REDACTED = "<redacted>"
 
-SENSITIVE_HEADERS = {"x-groq-api-key", "authorization", "api-key"}
-
-
-def _redact_headers(headers: dict) -> dict:
-    """Return a copy of headers with sensitive values redacted."""
-    redacted = dict(headers)
-    for key in redacted:
-        if key.lower() in SENSITIVE_HEADERS:
-            redacted[key] = _REDACTED
-    return redacted
-
-
 class RedactFilter(logging.Filter):
     """Logging filter that redacts any mention of plausible API keys."""
 

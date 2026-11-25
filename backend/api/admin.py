@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from backend.database import repositories as repo
 from backend.database.database import get_db
 from backend.database.models import DataCleaningHistory, Dataset, User, UserActivity
-from backend.utils.auth import create_session_for_user, get_current_user, hash_password, require_admin, verify_password
+from backend.utils.auth import create_session_for_user, require_admin, verify_password
 from backend.utils.auth import purge_user_data
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])

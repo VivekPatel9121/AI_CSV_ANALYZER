@@ -32,12 +32,6 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1)
 
 
-class AuthResponse(BaseModel):
-    success: bool = True
-    token: str
-    user: dict
-
-
 def _serialize_user(user) -> dict:
     return {
         "id": user.id,

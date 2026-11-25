@@ -10,7 +10,7 @@ import uuid
 from collections import defaultdict, deque
 from pathlib import Path
 
-from fastapi import Header, HTTPException, Request, status
+from fastapi import HTTPException, Request, status
 
 from backend.config import settings
 from backend.utils.logging import get_logger

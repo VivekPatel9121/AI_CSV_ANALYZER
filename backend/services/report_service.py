@@ -111,10 +111,6 @@ def _styles() -> dict[str, ParagraphStyle]:
     }
 
 
-def _paragraphs_join(items: list[str], styles: dict) -> list[Paragraph]:
-    return [Paragraph(_esc(text), styles["body"]) for text in items]
-
-
 # --------------------------------------------------------------------------- #
 # PDF
 # --------------------------------------------------------------------------- #

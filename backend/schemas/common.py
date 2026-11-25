@@ -14,15 +14,6 @@ class ErrorDetail(BaseModel):
     message: str
 
 
-class ErrorResponse(BaseModel):
-    success: bool = False
-    error: ErrorDetail
-
-
-class SuccessResponse(BaseModel):
-    success: bool = True
-
-
 class GenericResponse(BaseModel, Generic[T]):
     success: bool = True
     data: T

@@ -6,7 +6,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from backend.schemas.common import GenericResponse
 
 
 class ColumnInfo(BaseModel):
@@ -30,10 +29,6 @@ class AnalysisData(BaseModel):
     correlations: list[list[Any]]
     insights: list[dict[str, Any]]
     preview: dict[str, Any]
-
-
-class AnalysisResponse(GenericResponse[AnalysisData]):
-    pass
 
 
 class ChartDataRequest(BaseModel):
@@ -69,10 +64,6 @@ class AiInsightsResponse(BaseModel):
     content: str
     sections: list[dict[str, Any]]
     cached: bool = False
-
-
-class AiTestRequest(BaseModel):
-    pass
 
 
 class AiTestResponse(BaseModel):

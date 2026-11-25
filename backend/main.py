@@ -96,7 +96,7 @@ def create_app() -> FastAPI:
         }
         if settings.auth_required and path.startswith("/api/") and path not in public_auth_paths and request.method != "OPTIONS":
             from backend.database import repositories as repo
-            from backend.database.models import Dataset, Report, ChatSession
+            from backend.database.models import Dataset, ChatSession
             from backend.utils.auth import get_current_user, require_admin
             import re
 

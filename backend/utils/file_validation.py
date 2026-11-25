@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 from backend.config import settings
-from backend.utils.logging import get_logger
-
-logger = get_logger("file_validation")
-
 ALLOWED_EXTENSIONS = {".csv", ".tsv", ".txt"}
 ALLOWED_MIME_TYPES = {
     "text/csv",
@@ -60,11 +56,3 @@ def validate_upload(
         )
 
 
-def validate_demo_row_count(row_count: int) -> None:
-    if row_count < 1:
-        raise ValidationError("EMPTY_CSV", "The CSV file contains no data rows.")
-    if row_count > settings.max_rows:
-        raise ValidationError(
-            "FILE_TOO_LARGE",
-            f"The CSV has more than {settings.max_rows:,} rows, which exceeds the supported limit.",
-        )

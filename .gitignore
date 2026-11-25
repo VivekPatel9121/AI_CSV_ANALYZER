@@ -5,6 +5,7 @@ __pycache__/
 .venv/
 venv/
 .codex-backup-*/
+.codex-backup*
 
 # Environment & secrets
 .env

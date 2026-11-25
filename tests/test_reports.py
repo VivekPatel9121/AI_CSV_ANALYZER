@@ -54,11 +54,12 @@ def test_generated_pdf_is_not_empty(client):
 
 def test_generate_report_requires_analysis(client):
     dataset_id = _upload(client)
-    from backend.database import repositories as repo
     from backend.database.database import SessionLocal
+    from backend.database.models import Dataset
 
     with SessionLocal() as db:
-        repo.set_analysis_status(db, dataset_id, "pending")
+        db.query(Dataset).filter(Dataset.id == dataset_id).one().analysis_status = "pending"
+        db.commit()
 
     response = _generate(client, dataset_id)
     assert response.status_code == 400
@@ -114,11 +115,12 @@ def test_legacy_stream_still_works_and_is_gated(client):
         assert response.status_code == 200
         assert len(response.content) > 0
 
-    from backend.database import repositories as repo
     from backend.database.database import SessionLocal
+    from backend.database.models import Dataset
 
     with SessionLocal() as db:
-        repo.set_analysis_status(db, dataset_id, "pending")
+        db.query(Dataset).filter(Dataset.id == dataset_id).one().analysis_status = "pending"
+        db.commit()
 
     blocked = client.post("/api/reports", params={"dataset_id": dataset_id, "report_format": "pdf"})
     assert blocked.status_code == 400

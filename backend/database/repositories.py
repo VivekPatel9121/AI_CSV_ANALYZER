@@ -94,12 +94,6 @@ def delete_dataset(db: Session, dataset_id: int) -> None:
     db.commit()
 
 
-def set_analysis_status(db: Session, dataset_id: int, status: str) -> None:
-    dataset = get_dataset(db, dataset_id)
-    dataset.analysis_status = status
-    db.commit()
-
-
 def update_dataset_meta(
     db: Session,
     dataset_id: int,

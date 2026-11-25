@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -19,7 +19,7 @@ from backend.schemas.chat import (
     ChatSuggestions,
 )
 from backend.schemas.common import error_detail
-from backend.services.ai_context import build_ai_messages, system_instructions
+from backend.services.ai_context import build_ai_messages
 from backend.services.groq_service import GroqClient, GroqError
 from backend.utils.logging import get_logger
 from backend.utils.security import enforce_rate_limit, get_api_key_or_raise

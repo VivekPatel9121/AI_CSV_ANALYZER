@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import io
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -307,7 +306,3 @@ def _to_py(value):
     return _to_python(value)
 
 
-# The import below keeps the upload response/validator simple; Form usage for
-# optional dataset labels is reserved for future extension.
-_Form = Form
-_io = io
