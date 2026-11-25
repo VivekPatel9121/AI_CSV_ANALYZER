@@ -26,7 +26,7 @@ def health_check(db: Session = Depends(get_db)) -> HealthData:
     except Exception:  # noqa: BLE001
         db_status = "error"
     return HealthData(
-        status="ok",
+        status="degraded" if db_status == "error" else "ok",
         app=settings.app_name,
         version=APP_VERSION,
         environment=settings.app_env,

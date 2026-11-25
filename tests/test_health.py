@@ -16,6 +16,17 @@ def test_health_endpoint(client):
     assert body["database"].startswith("sqlite")
 
 
+def test_health_is_degraded_when_database_check_fails():
+    from backend.api.health import health_check
+
+    class FailingDb:
+        def execute(self, _query):
+            raise OSError("database unavailable")
+
+    response = health_check(FailingDb())
+    assert response.status == "degraded"
+
+
 def test_database_initialization(client):
     """The SQLite database initializes automatically (tables exist)."""
     init_db()
