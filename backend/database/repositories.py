@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -315,7 +316,8 @@ def update_user(db: Session, user: User, **kwargs) -> User:
 
 
 def create_user_session(db: Session, *, user_id: int, token: str, expires_at: datetime | None = None) -> UserSession:
-    session = UserSession(user_id=user_id, token=token, expires_at=expires_at)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    session = UserSession(user_id=user_id, token=token_hash, expires_at=expires_at)
     db.add(session)
     db.commit()
     db.refresh(session)
@@ -323,7 +325,8 @@ def create_user_session(db: Session, *, user_id: int, token: str, expires_at: da
 
 
 def get_user_session(db: Session, token: str) -> UserSession | None:
-    return db.scalar(select(UserSession).where(UserSession.token == token))
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return db.scalar(select(UserSession).where(UserSession.token == token_hash))
 
 
 def delete_user_session(db: Session, token: str) -> None:

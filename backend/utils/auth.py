@@ -20,18 +20,32 @@ logger = get_logger("auth")
 def hash_password(password: str) -> str:
     """Hash a password using PBKDF2-HMAC-SHA256 with a random per-user salt."""
     salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
-    return f"{salt}:{digest.hex()}"
+    iterations = 600_000
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
+    return f"pbkdf2_sha256${iterations}${salt}${digest.hex()}"
 
 
 def verify_password(password: str, password_hash: str) -> bool:
     """Validate a password against a stored PBKDF2 hash."""
     try:
-        salt, digest_hex = password_hash.split(":", 1)
-    except ValueError:
+        if password_hash.startswith("pbkdf2_sha256$"):
+            algorithm, iterations_text, salt, digest_hex = password_hash.split("$", 3)
+            if algorithm != "pbkdf2_sha256":
+                return False
+            iterations = int(iterations_text)
+        else:
+            salt, digest_hex = password_hash.split(":", 1)
+            iterations = 100_000
+    except (ValueError, TypeError):
         return False
-    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+    if iterations < 1:
+        return False
+    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
     return hmac_compare_digest(derived.hex(), digest_hex)
+
+
+def password_hash_needs_rehash(password_hash: str) -> bool:
+    return not password_hash.startswith("pbkdf2_sha256$600000$")
 
 
 def hmac_compare_digest(left: str, right: str) -> bool:

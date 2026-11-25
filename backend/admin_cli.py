@@ -29,6 +29,9 @@ def reset_admin_password(*, username: str | None, email: str | None) -> int:
         if len(password) < 12:
             print("Password must be at least 12 characters.", file=sys.stderr)
             return 2
+        if len(password) > 128:
+            print("Password must be at most 128 characters.", file=sys.stderr)
+            return 2
         if password != confirmation:
             print("The passwords did not match.", file=sys.stderr)
             return 2

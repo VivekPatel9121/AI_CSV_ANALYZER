@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from backend.database import repositories as repo
 from backend.database.database import get_db
 from backend.database.models import User
-from backend.utils.auth import create_guest_session, create_session_for_user, get_current_user, hash_password, purge_guest_user, verify_password
+from backend.utils.auth import create_guest_session, create_session_for_user, get_current_user, hash_password, password_hash_needs_rehash, purge_guest_user, verify_password
 from backend.utils.security import enforce_auth_rate_limit
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -62,6 +62,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": "PASSWORD_MISMATCH", "message": "Passwords do not match."})
     if len(password) < 8:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": "WEAK_PASSWORD", "message": "Password must be at least 8 characters long."})
+    if len(password) > 128:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": "PASSWORD_TOO_LONG", "message": "Password must be at most 128 characters long."})
     if not full_name or not username:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": "INVALID_INPUT", "message": "Full name and username are required."})
     if not re.fullmatch(r"[A-Za-z0-9_.-]{3,80}", username):
@@ -110,6 +112,8 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail={"code": "INVALID_CREDENTIALS", "message": "Invalid email/username or password."})
     if user.status != "ACTIVE":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "USER_DISABLED", "message": "This account is disabled."})
+    if password_hash_needs_rehash(user.password_hash):
+        user.password_hash = hash_password(payload.password)
     user.last_login_at = datetime.now(timezone.utc)
     db.commit()
     token = create_session_for_user(db, user.id)
@@ -130,6 +134,8 @@ def admin_login_alias(payload: LoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "ADMIN_REQUIRED", "message": "This account is not an administrator."})
     if user.status != "ACTIVE":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "USER_DISABLED", "message": "This administrator account is disabled."})
+    if password_hash_needs_rehash(user.password_hash):
+        user.password_hash = hash_password(payload.password)
     user.last_login_at = datetime.now(timezone.utc)
     db.commit()
     repo.log_user_activity(db, user_id=user.id, activity_type="admin_login", activity_details="Administrator logged in")

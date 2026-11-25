@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -49,13 +50,73 @@ def test_expired_token_returns_token_expired(client):
     assert registered.status_code == 200
     token = registered.json()["token"]
     with SessionLocal() as db:
-        session = db.query(UserSession).filter(UserSession.token == token).one()
+        from backend.database import repositories as repo
+        session = repo.get_user_session(db, token)
+        assert session is not None
         session.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
         db.commit()
 
     response = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "TOKEN_EXPIRED"
+
+
+def test_legacy_password_is_rehashed_after_login(client):
+    from backend.database.models import User
+
+    salt = "legacy-salt"
+    digest = hashlib.pbkdf2_hmac("sha256", b"legacy-password", salt.encode(), 100_000).hex()
+    with SessionLocal() as db:
+        user = User(
+            full_name="Legacy Password User",
+            username="legacy_password_user",
+            email="legacy_password_user@example.com",
+            password_hash=f"{salt}:{digest}",
+            role="USER",
+            status="ACTIVE",
+        )
+        db.add(user)
+        db.commit()
+        user_id = user.id
+
+    login = client.post("/api/auth/login", json={"identifier": "legacy_password_user", "password": "legacy-password"})
+    assert login.status_code == 200
+    with SessionLocal() as db:
+        upgraded = db.get(User, user_id).password_hash
+    assert upgraded.startswith("pbkdf2_sha256$600000$")
+
+
+def test_registration_rejects_passwords_over_128_characters(client):
+    password = "p" * 129
+    response = client.post("/api/auth/register", json={
+        "full_name": "Long Password User",
+        "username": "long_password_user",
+        "email": "long_password_user@example.com",
+        "password": password,
+        "confirm_password": password,
+    })
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "PASSWORD_TOO_LONG"
+
+
+def test_registered_session_token_is_hashed_in_database(client):
+    from backend.database.models import UserSession
+
+    registered = client.post("/api/auth/register", json={
+        "full_name": "Hashed Token User",
+        "username": "hashed_token_user",
+        "email": "hashed_token_user@example.com",
+        "password": "secret123",
+        "confirm_password": "secret123",
+    })
+    assert registered.status_code == 200
+    token = registered.json()["token"]
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    with SessionLocal() as db:
+        stored = db.query(UserSession).filter(UserSession.token == token_hash).one()
+        assert stored.token != token
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 
 def test_admin_dashboard_and_user_management(client):
@@ -340,6 +401,10 @@ def test_local_admin_password_reset_revokes_existing_sessions(monkeypatch):
         db.add(session)
         db.commit()
         session_token = session.token
+
+    answers = iter(["x" * 129, "x" * 129])
+    monkeypatch.setattr(admin_cli.getpass, "getpass", lambda _prompt: next(answers))
+    assert admin_cli.reset_admin_password(username=username, email=None) == 2
 
     answers = iter(["new-secure-test-password", "new-secure-test-password"])
     monkeypatch.setattr(admin_cli.getpass, "getpass", lambda _prompt: next(answers))
