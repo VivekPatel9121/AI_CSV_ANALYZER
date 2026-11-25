@@ -8,3 +8,11 @@ def test_escape_html_escapes_quotes():
     function = source[start:end]
     assert '.replace(/"/g, "&quot;")' in function
     assert ".replace(/'/g, \"&#39;\")" in function
+
+
+def test_api_handles_only_expired_or_invalid_user_tokens_as_session_expiry():
+    source = (Path(__file__).resolve().parents[1] / "frontend/js/api.js").read_text(encoding="utf-8")
+    assert 'err.code === "TOKEN_EXPIRED" || err.code === "INVALID_TOKEN"' in source
+    assert 'removeItem("acs_user_auth_token")' in source
+    assert 'Your session expired. Please sign in again.' in source
+    assert 'window.location.hash = "#/login"' in source

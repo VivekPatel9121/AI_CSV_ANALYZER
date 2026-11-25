@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from backend.config import settings
+from backend.database.database import SessionLocal
+from backend.database.models import UserSession
 
 def test_user_registration_and_login(client):
     payload = {
@@ -31,6 +35,26 @@ def test_user_registration_and_login(client):
     logout = client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
     assert logout.status_code == 200
     assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_expired_token_returns_token_expired(client):
+    registered = client.post("/api/auth/register", json={
+        "full_name": "Expired Token User",
+        "username": "expired_token_user",
+        "email": "expired_token_user@example.com",
+        "password": "secret123",
+        "confirm_password": "secret123",
+    })
+    assert registered.status_code == 200
+    token = registered.json()["token"]
+    with SessionLocal() as db:
+        session = db.query(UserSession).filter(UserSession.token == token).one()
+        session.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
+
+    response = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "TOKEN_EXPIRED"
 
 
 def test_admin_dashboard_and_user_management(client):

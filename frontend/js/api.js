@@ -159,6 +159,13 @@
 
         if (!response.ok) {
           var err = data && data.error ? data.error : { code: "HTTP_ERROR", message: "Server responded with status " + response.status };
+          if (response.status === 401 && (err.code === "TOKEN_EXPIRED" || err.code === "INVALID_TOKEN")) {
+            try { window.sessionStorage.removeItem("acs_user_auth_token"); } catch (e) { /* storage may be unavailable */ }
+            if (window.App && window.App.toast) {
+              window.App.toast("Your session expired. Please sign in again.", "warning");
+            }
+            window.location.hash = "#/login";
+          }
           var friendlyMessages = {
             INVALID_API_KEY: "The Groq API key could not be authenticated. Check the key and try again.",
             FORBIDDEN: "The Groq API key does not have permission for this request. Check your Groq account access.",
