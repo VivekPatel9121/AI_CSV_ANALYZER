@@ -36,6 +36,16 @@ def test_number_parser_and_formula_escape_preserve_numeric_columns():
     assert [parse_number(value) for value in ("$70,000", "1,200", "45%", "(300)")] == [70000, 1200, 45, -300]
 
 
+def test_formula_escape_keeps_plain_numbers_and_phone_patterns():
+    source = pd.DataFrame({
+        "Value": ["+1 (555) 123-4567", "-1.25", "+44 20 7946 0958", "=1+1", "@SUM(A1:A2)", "+cmd", "-formula"]
+    })
+    safe = _formula_safe_dataframe(source)
+    assert safe["Value"].tolist() == [
+        "+1 (555) 123-4567", "-1.25", "+44 20 7946 0958", "'=1+1", "'@SUM(A1:A2)", "'+cmd", "'-formula"
+    ]
+
+
 def test_all_requested_placeholder_spellings_are_recognized_and_reported():
     placeholders = ["?", "-", "--", "n/a", "na", "nan", "null", "none", "missing", "unknown", "#n/a"]
     cleaned, report = automatic_clean(pd.DataFrame({"City": placeholders + ["Paris"]}))

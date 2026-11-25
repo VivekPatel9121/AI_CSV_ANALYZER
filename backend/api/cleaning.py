@@ -151,7 +151,10 @@ def _formula_safe_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     safe = df.copy(deep=True)
     for column in safe.select_dtypes(include=["object", "string"]).columns:
         values = safe[column].astype("string")
-        formula = values.str.startswith(("=", "+", "-", "@"), na=False)
+        starts_always = values.str.startswith(("=", "@"), na=False)
+        starts_plus_minus = values.str.startswith(("+", "-"), na=False)
+        number_or_phone = values.str.fullmatch(r"[+-]?[\d\s().-]+", na=False)
+        formula = starts_always | (starts_plus_minus & ~number_or_phone)
         safe.loc[formula, column] = "'" + values.loc[formula]
     return safe
 
