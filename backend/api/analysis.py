@@ -18,6 +18,7 @@ from backend.schemas.analysis import (
     AiInsightsRequest,
     AiInsightsResponse,
     AiTestResponse,
+    ChartDataRequest,
     ChartDataResponse,
     ChartSeries,
 )
@@ -265,7 +266,7 @@ def _parse_sections(content: str) -> list[dict[str, Any]]:
 @router.post("/datasets/{dataset_id}/chart-data", response_model=ChartDataResponse)
 def chart_data(
     dataset_id: int,
-    payload: dict,
+    payload: ChartDataRequest,
     db: Session = Depends(get_db),
 ) -> ChartDataResponse:
     """Build chart datasets server-side from real CSV values."""
@@ -283,12 +284,12 @@ def chart_data(
     df = load.df
     df.columns = [str(c) for c in df.columns]
 
-    chart_type = str(payload.get("chart_type", "bar"))
-    x = payload.get("x")
-    y = payload.get("y")
-    value = payload.get("value")
-    aggregate = str(payload.get("aggregate", "sum"))
-    limit = min(max(int(payload.get("limit", 12)), 1), 50)
+    chart_type = payload.chart_type
+    x = payload.x
+    y = payload.y
+    value = payload.value
+    aggregate = payload.aggregate
+    limit = payload.limit
 
     return _build_chart(df, chart_type, x, y, value, aggregate, limit)
 

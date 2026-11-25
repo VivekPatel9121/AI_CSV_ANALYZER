@@ -140,6 +140,15 @@ def test_chart_data_scatter(client):
     assert len(response.json()["datasets"][0]["data"]) > 0
 
 
+def test_chart_data_rejects_invalid_payload(client):
+    dataset_id = _make_dataset(client)
+    response = client.post(
+        f"/api/datasets/{dataset_id}/chart-data",
+        json={"chart_type": "not-a-chart", "aggregate": "sum"},
+    )
+    assert response.status_code == 422
+
+
 def test_data_quality_metrics(client):
     dataset_id = _make_dataset(client)
     response = client.get(f"/api/datasets/{dataset_id}/analysis")
