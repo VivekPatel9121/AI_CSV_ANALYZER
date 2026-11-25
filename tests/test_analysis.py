@@ -87,6 +87,23 @@ def test_chart_data_bar(client):
     assert len(body["datasets"][0]["data"]) == len(body["labels"])
 
 
+def test_chart_data_mean_skips_blank_values(client):
+    content = b"Category,Amount\nA,100\nA,200\nA,\n"
+    response = client.post(
+        "/api/datasets/upload",
+        files={"file": ("mean_blanks.csv", content, "text/csv")},
+    )
+    assert response.status_code == 200
+    dataset_id = response.json()["dataset"]["id"]
+
+    chart = client.post(
+        f"/api/datasets/{dataset_id}/chart-data",
+        json={"chart_type": "bar", "x": "Category", "value": "Amount", "aggregate": "mean"},
+    )
+    assert chart.status_code == 200
+    assert chart.json()["datasets"][0]["data"] == [150.0]
+
+
 def test_chart_data_excludes_blank_categories_and_counts_valid_values(client):
     content = b"Category,Amount\nA,10\n ,20\nB,\nA,5\n"
     response = client.post(

@@ -353,7 +353,7 @@ def _build_chart(df, chart_type: str, x, y, value, aggregate: str, limit: int) -
             grouped = work.groupby(group_col, as_index=False)["_v"].count()
             label = f"Count of {agg_col}"
         else:
-            work["_v"] = agg_series.fillna(0).values
+            work["_v"] = (agg_series.fillna(0) if aggregate == "sum" else agg_series).values
             grouped = work.groupby(group_col, as_index=False)["_v"].agg(aggregate if aggregate in {"sum", "mean", "median", "min", "max"} else "sum")
             label = f"{aggregate.title()} of {agg_col} by {group_col}"
     else:
