@@ -5,7 +5,7 @@ from dotenv import dotenv_values
 
 def _admin_headers(client):
     response = client.post(
-        "/api/admin/login",
+        "/api/auth/admin/login",
         json={"identifier": "admin@tests.local", "password": "test-admin-password-123"},
     )
     assert response.status_code == 200

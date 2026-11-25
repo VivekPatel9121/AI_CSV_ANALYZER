@@ -164,7 +164,7 @@ def test_ai_insights_success(client, monkeypatch):
 def test_ai_test_connection(client, monkeypatch):
     monkeypatch.setattr("backend.api.analysis.GroqClient", FakeGroqClient)
     login = client.post(
-        "/api/admin/login",
+        "/api/auth/admin/login",
         json={"identifier": "admin@tests.local", "password": "test-admin-password-123"},
     )
     assert login.status_code == 200

@@ -16,11 +16,6 @@ from backend.utils.auth import create_session_for_user, get_current_user, hash_p
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
-class AdminLoginRequest(BaseModel):
-    identifier: str = Field(..., min_length=1)
-    password: str = Field(..., min_length=1)
-
-
 class AdminUserUpdateRequest(BaseModel):
     full_name: str | None = None
     username: str | None = None
@@ -40,26 +35,6 @@ def _serialize_user(user: User) -> dict:
         "created_at": user.created_at.isoformat() if user.created_at else None,
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
     }
-
-
-@router.post("/login", response_model=dict)
-def admin_login(payload: AdminLoginRequest, db: Session = Depends(get_db)):
-    identifier = payload.identifier.strip()
-    if "@" in identifier:
-        user = repo.get_user_by_email(db, identifier.lower())
-    else:
-        user = repo.get_user_by_username(db, identifier)
-    if user is None or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail={"code": "INVALID_CREDENTIALS", "message": "Invalid administrator credentials."})
-    if user.role != "ADMIN":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "ADMIN_REQUIRED", "message": "This account is not an administrator."})
-    if user.status != "ACTIVE":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "USER_DISABLED", "message": "This administrator account is disabled."})
-    user.last_login_at = datetime.now(timezone.utc)
-    db.commit()
-    repo.log_user_activity(db, user_id=user.id, activity_type="admin_login", activity_details="Administrator logged in")
-    token = create_session_for_user(db, user.id)
-    return {"success": True, "token": token, "user": _serialize_user(user)}
 
 
 @router.get("/dashboard", response_model=dict)

@@ -83,7 +83,6 @@ def create_app() -> FastAPI:
             "/api/auth/guest",
             "/api/auth/login",
             "/api/auth/admin/login",
-            "/api/admin/login",
             "/api/health",
         }
         if settings.auth_required and path.startswith("/api/") and path not in public_auth_paths and request.method != "OPTIONS":

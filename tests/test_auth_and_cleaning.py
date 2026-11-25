@@ -35,7 +35,7 @@ def test_user_registration_and_login(client):
 
 def test_admin_dashboard_and_user_management(client):
     admin_login = client.post(
-        "/api/admin/login",
+        "/api/auth/admin/login",
         json={"identifier": "admin@tests.local", "password": "test-admin-password-123"},
     )
     assert admin_login.status_code == 200, admin_login.text

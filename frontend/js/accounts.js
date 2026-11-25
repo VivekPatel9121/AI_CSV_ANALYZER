@@ -270,7 +270,7 @@
   function renderLogin(isAdmin) {
     var title = isAdmin ? "Administrator Sign In" : "Welcome Back";
     var caption = isAdmin ? "Use your administrator account to manage users." : "Sign in to your private analysis workspace.";
-    var path = isAdmin ? "/api/admin/login" : "/api/auth/login";
+    var path = isAdmin ? "/api/auth/admin/login" : "/api/auth/login";
     document.getElementById("account-content").innerHTML = authShell(title,
       '<p class="auth-caption">' + caption + '</p>' +
       '<form id="account-login-form"><div class="mb-3"><label class="form-label" for="login-identifier">Email or username</label><input class="form-control" id="login-identifier" autocomplete="username" required></div>' +
