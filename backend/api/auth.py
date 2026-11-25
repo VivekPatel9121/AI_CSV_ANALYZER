@@ -86,7 +86,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     return {"success": True, "token": token, "user": _serialize_user(user)}
 
 
-@router.post("/guest", response_model=dict)
+@router.post("/guest", response_model=dict, dependencies=[Depends(enforce_auth_rate_limit)])
 def start_guest_session(db: Session = Depends(get_db)):
     token, guest = create_guest_session(db)
     return {"success": True, "token": token, "user": _serialize_user(guest), "expires_in_seconds": 7200}

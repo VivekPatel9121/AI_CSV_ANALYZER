@@ -114,7 +114,6 @@ def create_guest_session(db: Session) -> tuple[str, User]:
     """Create a short-lived, isolated guest identity using existing ownership checks."""
     from backend.database.models import User as UserModel
 
-    purge_expired_guest_users(db)
     guest_name = f"guest_{secrets.token_hex(16)}"
     guest_id = -(secrets.randbits(62) + 1)
     while db.get(UserModel, guest_id) is not None:
