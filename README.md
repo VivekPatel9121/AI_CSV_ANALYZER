@@ -3,7 +3,7 @@
 > Turn your CSV into actionable insights — statistics, data-quality scoring, interactive
 > visualizations, AI-powered analysis, and a chat with your own AI data analyst.
 
-A production-ready, self-hosted full-stack web application. Upload a CSV, and the app
+A self-hosted full-stack web application. Upload a CSV, and the app
 automatically inspects, cleans, and analyzes it with **Pandas/NumPy**, then layers optional
 **Groq** insights and chat on top. The frontend is served directly by **FastAPI** — no
 Node.js, no build step, no Live Server.
@@ -43,11 +43,11 @@ Download professional reports (PDF / CSV)
 - **Deterministic rule-based insights** — key findings, trends, risks and recommendations
   computed locally (works without AI).
 - **AI-powered insights & chat** — grounded executive summaries, key findings, trends, data
-  quality concerns, business insights, and recommended actions using your own **Groq API key**.
+  quality concerns, business insights, and recommended actions using the administrator-managed Groq API key.
 - **Reports** — downloadable **PDF** reports and **CSV** summaries of the analysis.
 - **Demo dataset** — a clearly-labeled sample retail dataset for instant evaluation.
-- **Privacy & security** — browser-provided API keys are session-scoped and not stored on
-  the server; uploads are sanitized and stored under UUID names.
+- **Privacy & security** ? the Groq API key is managed on the server; uploads are sanitized and stored under UUID names.
+
 - **Modern responsive UI** — SaaS-style dashboard, light/dark theme, mobile/tablet/desktop.
 
 ## Architecture
@@ -171,7 +171,7 @@ root. See [.env.example](./.env.example).
 | `MAX_ROWS` | `1000000` | Maximum rows loaded per file |
 | `CORS_ORIGINS` | `http://localhost:8000,http://127.0.0.1:8000` | Allowed origins (comma-separated) |
 | `LOG_LEVEL` | `INFO` | Logging verbosity |
-| `GROQ_API_KEY` | unset | Optional server-side Groq key; prefer the browser session connection dialog |
+| `GROQ_API_KEY` | unset | Optional server-side Groq key, managed by an administrator |
 | `GROQ_API_URL` | Groq chat completions URL | Groq API endpoint |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model for AI features |
 | `GROQ_FALLBACK_MODEL` | `openai/gpt-oss-20b` | Model tried if the primary model is unavailable |
@@ -186,8 +186,8 @@ root. See [.env.example](./.env.example).
 
 When `APP_ENV=development` and `HOST` is not a loopback address, startup logs a warning because the development server is reachable from other machines.
 
-> Enter your Groq API key through the app’s **Configure AI connection** dialog. It is kept
-> in browser `sessionStorage` and sent per-request via `X-Groq-API-Key`; do not commit keys.
+> The Groq API key is managed by an administrator in server settings. API clients may
+> optionally send `X-Groq-API-Key` to override it for one request; the UI does not require this header.
 
 For production, set `APP_ACCESS_TOKEN` to a unique random secret with at least 32 bytes of
 randomness. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
@@ -243,16 +243,12 @@ The app is **not** served via Live Server or `file://` — everything runs throu
 
 ## Groq API Setup
 
-AI features (connection test, AI insights, and AI chat) require a Groq API key:
+AI features (connection test, AI insights, and AI chat) use the server-managed Groq API key:
 
-1. Create a free account or sign in at <https://console.groq.com/>.
-2. Open <https://console.groq.com/keys> and create a new API key.
-3. In the application, select the AI connection badge in the top bar (or choose Connect
-   from the AI Insights or AI Chat prompt).
-4. Paste the key into the **Groq API Key** field. The field is masked by default; use its
-   show/hide button if needed.
-5. Click **Test connection** to validate the key and configured model. After it succeeds,
-   click **Save for this session**.
+1. An administrator sets or updates the Groq API key from the application's AI settings.
+2. The administrator can test the key and configured model there.
+3. `GROQ_API_KEY` in `.env` is an optional server-side fallback. API clients may send
+   `X-Groq-API-Key` when they need a per-request override.
 
 Run the app locally from the project directory with `python run.py`, then open
 <http://localhost:8000/>. Create or copy `.env.example` to `.env` only if you want to configure
@@ -263,9 +259,8 @@ The default model and fallback model are configurable with `GROQ_MODEL` and
 
 How the key is handled:
 
-- Stored only in browser `sessionStorage` (cleared when the tab closes). Never in
-  `localStorage`, the database, logs, or git.
-- Sent with every AI request as an `X-Groq-API-Key` header to the Groq API.
+- Managed by an administrator on the server and kept out of client storage.
+- The optional `X-Groq-API-Key` header can override the server key for one request.
 - The backend sends only a compact **data summary** (statistics, types, quality, top values)
   to the model — never the raw CSV contents.
 - CSV-derived text is untrusted input. System instructions treat it as data, but prompt
@@ -329,7 +324,7 @@ All endpoints live under `/api` and return JSON. Errors use a consistent envelop
 | `GET` | `/api/datasets/{id}/insights` | Rule-based insights + summary |
 | `POST` | `/api/datasets/{id}/chart-data` | Chart dataset from real values (`chart_type`, `x`, `y`/`value`, `aggregate`) |
 
-### AI (requires `X-Groq-API-Key` header)
+### AI (`X-Groq-API-Key` is optional)
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -402,13 +397,13 @@ and AI endpoints (with a mocked Groq client so no network or real API key is req
 | Problem | Fix |
 |---|---|
 | `port is already in use` | Change `PORT` in `.env`, or kill the process using port 8000. |
-| No AI features appear | Open AI Insights or AI Chat, select **Connect Groq**, and save your Groq API key for this session. |
-| `401` on AI test | The Groq API key is invalid or expired. Create a new key at <https://console.groq.com/keys> and enter it in the app. |
+| No AI features appear | Ask an administrator to configure and test the server-managed Groq API key in AI settings. |
+| `401` on AI test | The Groq API key is invalid or expired. Ask an administrator to update the server-managed key. |
 | `403` on AI test | Check that the key is active and your Groq account has access to the configured model. |
 | `404` on AI test | The configured model is unavailable. Check current production model IDs at <https://console.groq.com/docs/models> and set `GROQ_MODEL`. |
 | `429` on AI test or generation | Groq rate or usage limits were reached. Wait and retry; review account usage and limits in the Groq Console. |
 | CSV upload rejected | Ensure the file is `.csv`/`.tsv`/`.txt`, non-empty, under 25 MB, and well-formed. |
-| `MISSING_API_KEY` | AI endpoints require `X-Groq-API-Key`; the UI sends it automatically once a key is saved. |
+| `MISSING_API_KEY` | No server-managed Groq key is configured and the request did not include the optional `X-Groq-API-Key` header. |
 | PDF has odd characters | Non-Latin-1 glyphs are replaced in the PDF export for font compatibility. |
 | Frontend can't reach a remote backend | Set `window.APP_CONFIG.API_BASE_URL` and enable CORS for your frontend origin on the backend. |
 | WAL database files (`app.db-wal`, `app.db-shm`) | Normal SQLite WAL artifacts; safe to keep. |
