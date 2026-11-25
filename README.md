@@ -184,6 +184,8 @@ root. See [.env.example](./.env.example).
 | `RATE_LIMIT_MAX_REQUESTS` | `30` | Requests per window |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Rate-limit window length |
 
+When `APP_ENV=development` and `HOST` is not a loopback address, startup logs a warning because the development server is reachable from other machines.
+
 > Enter your Groq API key through the app’s **Configure AI connection** dialog. It is kept
 > in browser `sessionStorage` and sent per-request via `X-Groq-API-Key`; do not commit keys.
 

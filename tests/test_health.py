@@ -27,6 +27,16 @@ def test_health_is_degraded_when_database_check_fails():
     assert response.status == "degraded"
 
 
+def test_development_non_loopback_host_emits_warning(monkeypatch, caplog):
+    from backend.main import _warn_if_development_host_exposed
+
+    monkeypatch.setattr(settings, "app_env", "development")
+    monkeypatch.setenv("HOST", "0.0.0.0")
+    with caplog.at_level("WARNING", logger="ai_csv_analyzer.main"):
+        _warn_if_development_host_exposed()
+    assert "non-loopback HOST=0.0.0.0" in caplog.text
+
+
 def test_database_initialization(client):
     """The SQLite database initializes automatically (tables exist)."""
     init_db()

@@ -10,6 +10,7 @@ from the /static mount. SQLite initializes automatically on startup.
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -29,11 +30,18 @@ logger = get_logger("main")
 APP_VERSION = "1.0.0"
 
 
+def _warn_if_development_host_exposed() -> None:
+    host = os.getenv("HOST", "127.0.0.1").strip()
+    if settings.app_env.lower() == "development" and host.lower() != "localhost" and not is_loopback_address(host):
+        logger.warning("APP_ENV=development is bound to non-loopback HOST=%s", host)
+
+
 def create_app() -> FastAPI:
     """Application factory."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        _warn_if_development_host_exposed()
         init_db()
         async def cleanup_expired_guests() -> None:
             while True:
