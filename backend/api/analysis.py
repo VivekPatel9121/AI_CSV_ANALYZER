@@ -274,9 +274,12 @@ def chart_data(
     except repo.NotFoundError as exc:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
-    from backend.services.csv_analyzer import load_csv
+    from backend.services.csv_analyzer import CsvAnalysisError, load_csv
 
-    load = load_csv(dataset.file_path)
+    try:
+        load = load_csv(dataset.file_path)
+    except (FileNotFoundError, OSError, CsvAnalysisError) as exc:
+        raise HTTPException(status_code=404, detail={"code": "SOURCE_FILE_MISSING", "message": "The dataset source file is missing or unreadable."}) from exc
     df = load.df
     df.columns = [str(c) for c in df.columns]
 

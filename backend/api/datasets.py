@@ -30,11 +30,14 @@ _CACHE_SIZE = 4
 def _cached_load(path):
     import os
 
-    mtime = os.path.getmtime(path)
-    entry = _load_cache.get(str(path))
-    if entry and entry[0] == mtime:
-        return entry[1]
-    result = load_csv(path)
+    try:
+        mtime = os.path.getmtime(path)
+        entry = _load_cache.get(str(path))
+        if entry and entry[0] == mtime:
+            return entry[1]
+        result = load_csv(path)
+    except (FileNotFoundError, OSError, CsvAnalysisError) as exc:
+        raise HTTPException(status_code=404, detail={"code": "SOURCE_FILE_MISSING", "message": "The dataset source file is missing or unreadable."}) from exc
     if len(_load_cache) >= _CACHE_SIZE:
         _load_cache.clear()
     _load_cache[str(path)] = (mtime, result)
@@ -246,7 +249,10 @@ def preview_dataset(
     except repo.NotFoundError as exc:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
-    load = _cached_load(dataset.file_path)
+    try:
+        load = _cached_load(dataset.file_path)
+    except (FileNotFoundError, OSError, CsvAnalysisError) as exc:
+        raise HTTPException(status_code=404, detail={"code": "SOURCE_FILE_MISSING", "message": "The dataset source file is missing or unreadable."}) from exc
     df = load.df
     total = len(df)
     end = min(offset + limit, total)
