@@ -138,32 +138,41 @@ def create_guest_session(db: Session) -> tuple[str, User]:
 
 def purge_guest_user(db: Session, user_id: int) -> None:
     """Delete only an ephemeral guest's database rows and stored files."""
+    guest = db.get(User, user_id)
+    if guest is None or not guest.is_guest:
+        return
+    purge_user_data(db, user_id, delete_user=True)
+
+
+def purge_user_data(db: Session, user_id: int, *, delete_user: bool = False) -> None:
+    """Delete a user's dataset and cleaning rows and their stored files."""
     from pathlib import Path
 
     from backend.database.models import DataCleaningHistory, Dataset, UserSession
     from backend.utils.security import resolve_safe_path
 
-    guest = db.get(User, user_id)
-    if guest is None or not guest.is_guest:
+    user = db.get(User, user_id)
+    if user is None:
         return
 
     upload_names: list[str] = []
     report_names: list[str] = []
-    datasets = db.query(Dataset).filter(Dataset.owner_id == guest.id).all()
+    datasets = db.query(Dataset).filter(Dataset.owner_id == user.id).all()
     for dataset in datasets:
         upload_names.append(Path(dataset.file_path).name)
         report_names.extend(Path(report.file_path).name for report in dataset.reports)
         db.delete(dataset)
 
-    cleaning_rows = db.query(DataCleaningHistory).filter(DataCleaningHistory.user_id == guest.id).all()
+    cleaning_rows = db.query(DataCleaningHistory).filter(DataCleaningHistory.user_id == user.id).all()
     for cleaning in cleaning_rows:
         upload_names.append(f"cleaning_{cleaning.id}.csv")
         if cleaning.cleaned_filename:
             upload_names.append(Path(cleaning.cleaned_filename).name)
         db.delete(cleaning)
 
-    db.query(UserSession).filter(UserSession.user_id == guest.id).delete(synchronize_session=False)
-    db.delete(guest)
+    db.query(UserSession).filter(UserSession.user_id == user.id).delete(synchronize_session=False)
+    if delete_user:
+        db.delete(user)
     db.commit()
 
     for name in upload_names:

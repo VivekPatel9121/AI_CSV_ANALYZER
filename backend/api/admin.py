@@ -12,6 +12,7 @@ from backend.database import repositories as repo
 from backend.database.database import get_db
 from backend.database.models import DataCleaningHistory, Dataset, User, UserActivity
 from backend.utils.auth import create_session_for_user, get_current_user, hash_password, require_admin, verify_password
+from backend.utils.auth import purge_user_data
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -161,6 +162,7 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     user = repo.get_user_by_id(db, user_id)
     if user.role == "ADMIN" and user.status == "ACTIVE" and db.query(User).filter(User.is_guest.is_(False), User.role == "ADMIN", User.status == "ACTIVE").count() <= 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": "LAST_ADMIN", "message": "The last active administrator cannot be deleted."})
+    purge_user_data(db, user.id)
     db.delete(user)
     db.commit()
     if actor.id != user_id:
