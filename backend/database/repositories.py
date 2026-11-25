@@ -205,7 +205,7 @@ def list_reports(db: Session, dataset_id: int | None = None, limit: int = 20, ow
         query = query.where(Report.dataset_id == dataset_id)
     if owner_id is not None:
         query = query.where(Dataset.owner_id == owner_id)
-    return list(db.scalars(query))[:limit]
+    return list(db.scalars(query.limit(limit)))
 
 
 # --------------------------------------------------------------------------- #
@@ -234,7 +234,13 @@ def add_chat_message(db: Session, chat_session: ChatSession, role: str, message:
 
 
 def list_chat_messages(db: Session, chat_session: ChatSession, limit: int = 200) -> list[ChatMessage]:
-    return list(db.scalars(select(ChatMessage).where(ChatMessage.chat_session_id == chat_session.id)))[-limit:]
+    query = (
+        select(ChatMessage)
+        .where(ChatMessage.chat_session_id == chat_session.id)
+        .order_by(ChatMessage.id.desc())
+        .limit(limit)
+    )
+    return list(reversed(list(db.scalars(query))))
 
 
 def list_chat_sessions(db: Session, dataset_id: int | None = None) -> list[ChatSession]:
@@ -348,7 +354,7 @@ def list_user_activities(db: Session, user_id: int | None = None, limit: int = 2
     query = select(UserActivity).order_by(UserActivity.created_at.desc())
     if user_id is not None:
         query = query.where(UserActivity.user_id == user_id)
-    return list(db.scalars(query))[:limit]
+    return list(db.scalars(query.limit(limit)))
 
 
 def create_cleaning_history(
