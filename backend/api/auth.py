@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.database import repositories as repo
@@ -72,15 +73,21 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     if repo.get_user_by_username(db, username):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "USERNAME_EXISTS", "message": "This username is already in use."})
 
-    user = repo.create_user(
-        db,
-        full_name=full_name,
-        username=username,
-        email=email,
-        password_hash=hash_password(password),
-        role="USER",
-        status="ACTIVE",
-    )
+    try:
+        user = repo.create_user(
+            db,
+            full_name=full_name,
+            username=username,
+            email=email,
+            password_hash=hash_password(password),
+            role="USER",
+            status="ACTIVE",
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        if repo.get_user_by_email(db, email):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "EMAIL_EXISTS", "message": "This email is already registered."}) from exc
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "USERNAME_EXISTS", "message": "This username is already in use."}) from exc
     repo.log_user_activity(db, user_id=user.id, activity_type="register", activity_details="User registered")
     token = create_session_for_user(db, user.id)
     return {"success": True, "token": token, "user": _serialize_user(user)}

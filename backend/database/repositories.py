@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.database.models import (
@@ -256,9 +257,7 @@ def create_user(
     role: str = "USER",
     status: str = "ACTIVE",
 ) -> User:
-    next_registered_id = (db.query(func.max(User.id)).filter(User.is_guest.is_(False)).scalar() or 0) + 1
     user = User(
-        id=next_registered_id,
         full_name=full_name,
         username=username,
         email=email,
@@ -267,7 +266,11 @@ def create_user(
         status=status,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise
     db.refresh(user)
     return user
 
