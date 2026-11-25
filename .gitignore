@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.codex-backup-*/
+
+# Environment & secrets
+.env
+
+# Runtime data (SQLite + uploaded files)
+data/
+uploads/*
+!uploads/.gitkeep
+reports/*
+!reports/.gitkeep
+
+# Test & tooling
+.pytest_cache/
+.coverage
+htmlcov/
+node_modules/
+
+# Logs
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+reports/
+.codex-backup*
