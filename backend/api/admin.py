@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -122,11 +123,15 @@ def update_user(user_id: int, payload: AdminUserUpdateRequest, request: Request,
         user.full_name = full_name
     if payload.username is not None:
         username = payload.username.strip().lower()
-        if username and repo.get_user_by_username(db, username) and repo.get_user_by_username(db, username).id != user.id:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,80}", username):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": "INVALID_USERNAME", "message": "Username must be 3–80 characters using letters, numbers, dots, underscores or hyphens."})
+        if repo.get_user_by_username(db, username) and repo.get_user_by_username(db, username).id != user.id:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "USERNAME_EXISTS", "message": "This username is already taken."})
         user.username = username
     if payload.email is not None:
         email = str(payload.email).lower().strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": "INVALID_EMAIL", "message": "Enter a valid email address."})
         if repo.get_user_by_email(db, email) and repo.get_user_by_email(db, email).id != user.id:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "EMAIL_EXISTS", "message": "This email address is already registered."})
         user.email = email

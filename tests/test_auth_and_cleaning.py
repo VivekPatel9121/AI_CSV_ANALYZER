@@ -103,6 +103,40 @@ def test_admin_dashboard_and_user_management(client):
     assert last_admin.status_code == 400
 
 
+def test_admin_update_rejects_invalid_username_and_email(client):
+    admin_login = client.post("/api/auth/admin/login", json={
+        "identifier": "admin@tests.local",
+        "password": "test-admin-password-123",
+    })
+    assert admin_login.status_code == 200
+    headers = {"Authorization": f"Bearer {admin_login.json()['token']}"}
+    created = client.post("/api/auth/register", json={
+        "full_name": "Validation Example",
+        "username": "validation_example",
+        "email": "validation@example.com",
+        "password": "secret123",
+        "confirm_password": "secret123",
+    })
+    assert created.status_code == 200
+    user_id = created.json()["user"]["id"]
+
+    invalid_username = client.patch(
+        f"/api/admin/users/{user_id}",
+        json={"username": "bad name"},
+        headers=headers,
+    )
+    assert invalid_username.status_code == 400
+    assert invalid_username.json()["error"]["code"] == "INVALID_USERNAME"
+
+    empty_email = client.patch(
+        f"/api/admin/users/{user_id}",
+        json={"email": "   "},
+        headers=headers,
+    )
+    assert empty_email.status_code == 400
+    assert empty_email.json()["error"]["code"] == "INVALID_EMAIL"
+
+
 def test_cleaning_flow_works_for_auth_user(client):
     user_payload = {
         "full_name": "Clean User",
