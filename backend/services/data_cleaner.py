@@ -1,31 +1,60 @@
-"""Pure pandas cleaning rules used by the cleaning API."""
+"""Conservative, dataset-independent CSV cleaning rules."""
 
 from __future__ import annotations
 
-import re
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import re
+from numbers import Number
 
-PLACEHOLDERS = {"?", "-", "--", "n/a", "na", "nan", "null", "none", "missing", "unknown", "#n/a"}
-NUMERIC_HINTS = ("amount", "price", "score", "quantity", "count", "total", "age", "salary", "revenue", "value", "number", "rate", "percent", "weight", "height", "measure", "income")
+MISSING_TOKENS = {"", "na", "n/a", "null", "none", "?", "-"}
+
+
+def classify_column(column: Any, series: pd.Series) -> str:
+    """Infer a useful cleaning role without changing the values."""
+    name = str(column).casefold()
+    if any(token in name for token in ("id", "number", "code", "key")):
+        return "id"
+    nonmissing = series.dropna()
+    if not len(nonmissing):
+        return "categorical"
+    if pd.api.types.is_bool_dtype(series.dtype):
+        return "boolean"
+    if pd.api.types.is_datetime64_any_dtype(series.dtype):
+        return "datetime"
+    numeric = pd.to_numeric(nonmissing, errors="coerce")
+    is_numeric = pd.api.types.is_numeric_dtype(series.dtype) or numeric.notna().all()
+    if is_numeric:
+        if not pd.api.types.is_numeric_dtype(series.dtype):
+            has_leading_zero = nonmissing.astype(str).str.strip().str.fullmatch(r"[+-]?0\d+", na=False).any()
+            if has_leading_zero:
+                return "categorical"
+        ratio = nonmissing.nunique() / len(nonmissing)
+        if ratio >= 0.98 and nonmissing.nunique() > 10:
+            return "id"
+        values = numeric.astype(float)
+        if values.mod(1).eq(0).all():
+            return "integer"
+        return "numeric"
+    if nonmissing.astype(str).str.casefold().isin({"true", "false", "yes", "no"}).all():
+        return "boolean"
+    parsed_dates = pd.to_datetime(nonmissing, errors="coerce", format="mixed")
+    if parsed_dates.notna().all():
+        return "datetime"
+    return "categorical"
 
 
 def is_identifier(column: Any, series: pd.Series) -> bool:
-    name = str(column).strip().casefold()
-    if name.endswith(("id", "key")):
-        return True
-    if any(hint in name for hint in NUMERIC_HINTS):
-        return False
-    return pd.api.types.is_numeric_dtype(series.dtype) and series.notna().any() and series.dropna().nunique() == series.notna().sum()
+    return classify_column(column, series) == "id"
 
 
 def parse_number(value: Any) -> Any:
+    """Compatibility helper; automatic cleaning never parses text columns."""
     if pd.isna(value):
         return pd.NA
-    if not isinstance(value, str):
-        return value
-    text = value.strip()
+    text = str(value).strip()
     if text.startswith("(") and text.endswith(")"):
         text = "-" + text[1:-1]
     text = re.sub(r"[$£€¥,\s]", "", text).replace("%", "")
@@ -39,179 +68,214 @@ def quality_score(df: pd.DataFrame) -> float:
     return float(assess_quality(df, types, compute_statistics(df, types))["health_score"])
 
 
-def automatic_clean(source: pd.DataFrame, outlier_strategy: str = "cap") -> tuple[pd.DataFrame, dict]:
-    if outlier_strategy not in {"cap", "remove", "keep"}:
-        raise ValueError("outlier_strategy must be cap, remove or keep")
-    before_score = quality_score(source)
-    original_rows, original_columns = len(source), len(source.columns)
+def _missing_mask(series: pd.Series) -> pd.Series:
+    token_mask = series.map(lambda value: isinstance(value, str) and value.strip().casefold() in MISSING_TOKENS)
+    return series.isna() | token_mask
+
+
+def _same_value(left: Any, right: Any) -> bool:
+    if pd.isna(left) and pd.isna(right):
+        return True
+    if isinstance(left, Number) and not isinstance(left, bool) and isinstance(right, Number) and not isinstance(right, bool):
+        return float(left) == float(right)
+    return type(left) is type(right) and left == right or str(left) == str(right)
+
+
+def automatic_clean(
+    source: pd.DataFrame,
+    outlier_treatment: bool = False,
+    outlier_strategy: str = "flag",
+    output_dir: str | Path | None = None,
+) -> tuple[pd.DataFrame, dict]:
+    """Fill only originally missing cells, de-duplicate, and audit every change."""
+    if outlier_strategy not in {"flag", "cap", "remove", "keep"}:
+        raise ValueError("outlier_strategy must be flag, cap, remove or keep")
+    if outlier_strategy in {"cap", "remove"} and not outlier_treatment:
+        # Explicit legacy actions are treated as opt-in only when the config flag is true.
+        outlier_strategy = "flag"
+    original = source.copy(deep=True)
     df = source.copy(deep=True)
-    initial_missing = int(source.isna().sum().sum())
-    placeholders_converted = invalid_dates = invalid_numeric = text_normalized = 0
+    missing = pd.DataFrame({c: _missing_mask(source[c]) for c in source.columns}, index=source.index)
+    missing_counts = {c: int(missing[c].sum()) for c in source.columns}
+    token_count = sum(int((missing[c] & source[c].notna()).sum()) for c in source.columns)
+    # Mark standard tokens missing only in the working data; all other strings remain exact.
+    for column in df.columns:
+        df.loc[missing[column], column] = pd.NA
+
+    original_rows, original_columns = len(df), len(df.columns)
+    exact_mask = df.duplicated(keep="first")
+    exact_removed = df.loc[exact_mask].copy()
+    df = df.loc[~exact_mask].copy()
+
+    # Review conflicting duplicate IDs. Keep the first distinct record for each ID.
+    id_columns = [c for c in df.columns if is_identifier(c, df[c])]
+    review_parts: list[pd.DataFrame] = []
+    id_removed_indices: set[Any] = set()
+    for column in id_columns:
+        valid = df[column].notna()
+        duplicated = valid & df[column].duplicated(keep="first")
+        if duplicated.any():
+            review_parts.append(df.loc[duplicated].copy())
+            id_removed_indices.update(df.index[duplicated].tolist())
+    if id_removed_indices:
+        df = df.drop(index=list(id_removed_indices))
+    id_review = pd.concat(review_parts).loc[lambda x: ~x.index.duplicated(keep="first")] if review_parts else df.iloc[0:0].copy()
+    validation_baseline = df.copy(deep=True)
+
+    types = {c: classify_column(c, original[c].mask(missing[c])) for c in original.columns}
     actions: dict[str, str] = {}
-    details: dict[str, dict] = {}
-    # Drop fully empty rows and exact duplicates before normalization so records
-    # that differ only in whitespace remain distinct, matching source semantics.
-    blank_cells = df.isna().copy()
-    for column in df.select_dtypes(include=["object", "string"]).columns:
-        blank_cells[column] = blank_cells[column] | df[column].astype("string").str.strip().eq("").fillna(False)
-    empty_mask = blank_cells.all(axis=1) if len(df.columns) else pd.Series(True, index=df.index)
-    empty_rows = int(empty_mask.sum())
-    df = df.loc[~empty_mask].copy()
-    duplicates = int(df.duplicated().sum())
-    df = df.drop_duplicates().copy()
-    for column in df.select_dtypes(include=["object", "string"]).columns:
-        raw = df[column].astype("string")
-        clean = raw.str.replace(r"\s+", " ", regex=True).str.strip()
-        clean = clean.mask(clean.eq(""), pd.NA)
-        placeholder = clean.str.casefold().isin(PLACEHOLDERS).fillna(False)
-        placeholders_converted += int(placeholder.sum())
-        clean = clean.mask(placeholder, pd.NA)
-        text_normalized += int((raw.fillna("") != clean.fillna("")).sum())
-        df[column] = clean
-    empty_columns = [c for c in df.columns if df[c].isna().all()]
-    df = df.drop(columns=empty_columns)
-    for col in empty_columns:
-        actions[str(col)] = "Removed entirely empty column"
+    imputed_cells: list[dict] = []
+    for column in df.columns:
+        kind = types[column]
+        # The mask is based on the source; no non-missing source cell is assigned.
+        col_mask = missing.loc[df.index, column]
+        if not col_mask.any() or kind == "id" or kind == "datetime":
+            continue
+        present = df.loc[~col_mask, column]
+        if present.empty and kind not in {"categorical", "boolean"}:
+            continue
+        if kind in {"integer", "numeric"}:
+            numeric = pd.to_numeric(present, errors="raise")
+            low_cardinality = numeric.nunique() <= 10
+            if low_cardinality:
+                fill = numeric.mode().iloc[0]
+                reason = "mode imputation for low-cardinality ordinal numeric column"
+            else:
+                fill = numeric.median()
+                reason = "median imputation of originally missing cell"
+            if kind == "integer":
+                fill = int(round(float(fill)))
+            for index in df.index[col_mask]:
+                df.at[index, column] = fill
+                imputed_cells.append({"row_index": index, "column": column, "original_value": source.at[index, column], "new_value": fill, "reason": reason})
+            if kind == "integer":
+                df[column] = pd.to_numeric(df[column], errors="coerce").astype("Int64")
+        else:
+            if not (pd.api.types.is_object_dtype(df[column].dtype) or pd.api.types.is_string_dtype(df[column].dtype)):
+                df[column] = df[column].astype("object")
+            mode = present.mode(dropna=True)
+            fill = mode.iloc[0] if not mode.empty else "Unknown"
+            reason = "mode imputation of originally missing categorical cell"
+            for index in df.index[col_mask]:
+                df.at[index, column] = fill
+                imputed_cells.append({"row_index": index, "column": column, "original_value": source.at[index, column], "new_value": fill, "reason": reason})
+        actions[str(column)] = f"Filled {int(col_mask.sum())} originally missing cell(s) with {reason}"
+
+    for column, kind in types.items():
+        if column in df.columns and kind == "integer":
+            df[column] = pd.to_numeric(df[column], errors="coerce").astype("Int64")
 
     outlier_details: dict[str, dict] = {}
-    outliers_fixed = 0
-    invalid_dates_blanked = 0
-    for column in list(df.columns):
-        series = df[column]
-        label = str(column).casefold()
-        identifier = is_identifier(column, series)
-        date_like = ("date" in label or "time" in label) and not pd.api.types.is_numeric_dtype(series)
-        numeric_candidate = pd.api.types.is_numeric_dtype(series) or any(x in label for x in NUMERIC_HINTS)
-        parsed = series.map(parse_number) if numeric_candidate and not date_like else None
-        nonmissing = series.notna()
-        if date_like:
-            converted = pd.to_datetime(series, errors="coerce", format="mixed")
-            invalid = int((nonmissing & converted.isna()).sum())
-            invalid_dates += invalid
-            invalid_dates_blanked += invalid
-            df[column] = converted
-            series = df[column]
-            if invalid:
-                actions[str(column)] = "Parsed valid dates; blanked invalid dates"
-        elif parsed is not None:
-            valid = parsed.notna()
-            # Convert when the values are predominantly numeric or the header is a strong numeric hint.
-            inferred = int(valid.sum()) >= max(1, int(nonmissing.sum() * 0.5))
-            if inferred:
-                invalid_numeric += int((nonmissing & ~valid).sum())
-                df[column] = pd.to_numeric(parsed, errors="coerce")
-                if identifier and (df[column].dropna() % 1 == 0).all():
-                    df[column] = df[column].astype("Int64")
-                series = df[column]
-        if pd.api.types.is_numeric_dtype(series) and not identifier:
-            numeric = pd.to_numeric(series, errors="coerce")
-            impossible = pd.Series(False, index=df.index)
-            if "age" in label:
-                impossible = (numeric < 0) | (numeric > 120)
-            elif any(x in label for x in ("percent", "percentage", "pct")):
-                impossible = (numeric < 0) | (numeric > 100)
-            elif any(x in label for x in ("price", "salary", "amount", "quantity", "qty")):
-                impossible = numeric < 0
-            impossible = impossible.fillna(False)
-            impossible_count = int(impossible.sum())
-            numeric = numeric.mask(impossible)
-            outliers_fixed += impossible_count
-            valid = numeric.dropna()
-            if len(valid) >= 8:
-                q1, q3 = valid.quantile([0.25, 0.75])
-                iqr = q3 - q1
-                low, high = float(q1 - 1.5 * iqr), float(q3 + 1.5 * iqr)
-                flagged = numeric.notna() & ((numeric < low) | (numeric > high))
-                examples = numeric.loc[flagged].head(10)
-                outlier_details[str(column)] = {"count": int(flagged.sum()), "lower_bound": low, "upper_bound": high, "examples": [float(x) for x in examples.tolist()]}
-                if outlier_strategy == "cap":
-                    outliers_fixed += int(flagged.sum())
-                    numeric = numeric.clip(lower=low, upper=high)
-                elif outlier_strategy == "remove":
-                    df = df.loc[~flagged]
-                    numeric = numeric.loc[df.index]
-                elif outlier_strategy == "keep":
-                    pass
-            if numeric.isna().any():
-                median = numeric.median()
-                if pd.notna(median):
-                    numeric = numeric.fillna(median)
-            if identifier and pd.api.types.is_float_dtype(numeric) and (numeric.dropna() % 1 == 0).all():
-                df[column] = numeric.astype("Int64")
-            else:
-                df[column] = numeric
-            series = df[column]
-        elif date_like and series.isna().any():
-            # Invalid date strings remain blank; never impute dates.
-            pass
+    for column in df.columns:
+        if types[column] not in {"integer", "numeric"}:
+            continue
+        numeric = pd.to_numeric(df[column], errors="coerce")
+        values = numeric.dropna()
+        if len(values) < 4:
+            continue
+        q1, q3 = values.quantile([.25, .75])
+        spread = q3 - q1
+        low, high = q1 - 1.5 * spread, q3 + 1.5 * spread
+        flagged = numeric.notna() & ((numeric < low) | (numeric > high))
+        outlier_details[str(column)] = {"count": int(flagged.sum()), "lower_bound": float(low), "upper_bound": float(high), "row_indices": [int(i) if isinstance(i, Number) else str(i) for i in df.index[flagged].tolist()]}
+        if outlier_treatment and outlier_strategy == "cap":
+            df.loc[flagged, column] = numeric.loc[flagged].clip(lower=low, upper=high)
+        elif outlier_treatment and outlier_strategy == "remove":
+            df = df.loc[~flagged]
 
-        missing_count = int(series.isna().sum())
-        if missing_count and not identifier and not date_like:
-            values = series.dropna().astype("string")
-            unique_count = int(values.nunique())
-            low_cardinality = unique_count <= 20 or (len(values) and unique_count / len(values) < 0.05)
-            if low_cardinality:
-                counts = values.value_counts()
-                highest = counts[counts == counts.max()].index.tolist()
-                fill = sorted(highest, key=lambda x: (x.casefold(), x))[0]
-                # Canonical spelling is the most frequent case-insensitive variant.
-                group = series.dropna().astype(str)
-                group = group[group.str.casefold() == str(fill).casefold()]
-                spelling_counts = group.value_counts()
-                fill = sorted(spelling_counts[spelling_counts == spelling_counts.max()].index.tolist(), key=lambda x: (x.casefold(), x))[0]
-            else:
-                fill = "Unknown"
-            df[column] = series.fillna(fill)
-            actions[str(column)] = f"Filled {missing_count} missing value(s) with {'mode' if low_cardinality else 'Unknown'}"
-        protected_text_column = any(part in label for part in ("id", "sku", "email", "code", "url"))
-        if not identifier and not date_like and not protected_text_column and (pd.api.types.is_object_dtype(df[column].dtype) or pd.api.types.is_string_dtype(df[column].dtype)):
-            vals = df[column].dropna().astype(str)
-            standardizable = vals[~vals.str.contains(r"@|://", regex=True)]
-            if "name" in label:
-                canonical = standardizable.str.title()
-            else:
-                folded = standardizable.str.casefold()
-                canonical_map = {}
-                for key, group in standardizable.groupby(folded):
-                    counts = group.value_counts()
-                    top = counts[counts == counts.max()].index.tolist()
-                    canonical_map[key] = top[0] if len(top) == 1 else str(top[0]).title()
-                canonical = standardizable.map(lambda x: canonical_map.get(x.casefold(), x))
-            df.loc[canonical.index, column] = canonical
-        details[str(column)] = {"missing_before": int(source[column].isna().sum()) if column in source else 0, "missing_after": int(df[column].isna().sum()) if column in df else 0, "data_type": str(df[column].dtype) if column in df else str(source[column].dtype), "action": actions.get(str(column), "No changes needed")}
+    # Build a complete change report, including rows removed by either duplicate rule.
+    report_rows: list[dict] = []
+    retained_indices = set(df.index)
+    for index in original.index:
+        if index not in retained_indices:
+            reason = "exact duplicate row removed" if index in exact_removed.index else "conflicting duplicate ID row sent to review"
+            report_rows.append({"row_index": index, "column": "", "original_value": "", "new_value": "", "reason": reason})
+    for index in df.index:
+        for column in original.columns:
+            old, new = original.at[index, column], df.at[index, column]
+            if not _same_value(old, new):
+                report_rows.append({"row_index": index, "column": column, "original_value": old, "new_value": new, "reason": "missing token treated as missing and imputed" if missing.at[index, column] else "configured outlier treatment"})
+    changed_nonmissing = sum(1 for row in report_rows if row["column"] and not missing.at[row["row_index"], row["column"]])
+    if changed_nonmissing and not outlier_treatment:
+        raise ValueError("Validation failed: a non-missing value changed")
 
-    from backend.api.cleaning import _quality_report
-    outlier_report = _quality_report(df)["possible_outliers"]
-    report = {
-        "original_rows": original_rows, "cleaned_rows": len(df), "original_columns": original_columns, "cleaned_columns": len(df.columns),
-        "missing_values_handled": initial_missing + placeholders_converted + invalid_numeric + invalid_dates,
-        "duplicate_rows_removed": duplicates, "empty_rows_removed": empty_rows, "empty_columns_removed": len(empty_columns),
-        "invalid_values_handled": invalid_numeric + invalid_dates, "invalid_dates_blanked": invalid_dates_blanked,
-        "unresolved_invalid_values": {}, "unresolved_invalid_value_count": 0,
-        "invalid_records_removed": max(0, original_rows - empty_rows - duplicates - len(df)),
-        "text_values_normalized": text_normalized, "potential_outliers_flagged": sum(x["count"] for x in outlier_details.values()),
-        "outlier_details": outlier_details, "column_details": details, "original_missing_values": initial_missing,
-        "cleaned_missing_values": int(df.isna().sum().sum()), "cleaning_actions": actions,
-        "outliers_fixed": outliers_fixed, "placeholders_converted": placeholders_converted,
-        "types_converted": sum(1 for c in source.columns if c in df and str(source[c].dtype) != str(df[c].dtype)),
-        "quality_score_before": before_score, "quality_score_after": quality_score(df),
-        "missing_values_filled": max(0, initial_missing + placeholders_converted + invalid_numeric - int(df.isna().sum().sum())),
-        "outlier_report": outlier_report,
-        "changes_sample": changed_cells(source, df),
+    # Validate invariants against original non-missing retained cells.
+    if df.columns.tolist() != original.columns.tolist():
+        raise ValueError("Validation failed: column names or count changed")
+    missing_before_total = sum(missing[column].sum() for column in original.columns)
+    missing_after_total = sum(_missing_mask(df[column]).sum() for column in df.columns)
+    if missing_after_total > missing_before_total:
+        raise ValueError("Validation failed: missing values increased")
+    for column in original.columns:
+        if original[column].notna().any() and df[column].isna().all():
+            raise ValueError(f"Validation failed: column {column!r} became entirely NULL")
+        for index in df.index:
+            if not missing.at[index, column] and not _same_value(original.at[index, column], df.at[index, column]):
+                if not outlier_treatment or outlier_strategy not in {"cap", "remove"}:
+                    raise ValueError(f"Validation failed: non-missing value changed in {column!r}")
+        kind = types[column]
+        if column in df and kind in {"integer", "numeric"}:
+            old_values = pd.to_numeric(validation_baseline[column], errors="coerce").dropna()
+            new_values = pd.to_numeric(df[column], errors="coerce").dropna()
+            if len(old_values) and (old_values.min() != new_values.min() or old_values.max() != new_values.max()):
+                raise ValueError(f"Validation failed: numeric range changed in {column!r}")
+        if column in df and kind in {"categorical", "boolean"}:
+            counts_before = validation_baseline[column].dropna().value_counts()
+            counts_after = df[column].dropna().value_counts()
+            for value, count in counts_before.items():
+                if counts_after.get(value, 0) < count:
+                    raise ValueError(f"Validation failed: categorical values changed in {column!r}")
+            if any(isinstance(value, str) for value in validation_baseline[column].dropna()):
+                if not all(isinstance(value, str) for value in df[column].dropna()):
+                    raise ValueError(f"Validation failed: text values changed type in {column!r}")
+
+    for row in report_rows:
+        row["row_index"] = int(row["row_index"]) if isinstance(row["row_index"], Number) else str(row["row_index"])
+        for field in ("original_value", "new_value"):
+            value = row[field]
+            if pd.isna(value):
+                row[field] = ""
+            elif hasattr(value, "item"):
+                row[field] = value.item()
+            elif not isinstance(value, (str, int, float, bool)):
+                row[field] = str(value)
+
+    summary = {
+        "rows_before": original_rows, "rows_after": len(df), "original_rows": original_rows, "cleaned_rows": len(df),
+        "original_columns": original_columns, "cleaned_columns": len(df.columns),
+        "exact_duplicates_removed": int(len(exact_removed)), "duplicate_rows_removed": int(len(exact_removed)),
+        "empty_rows_removed": 0, "empty_columns_removed": 0,
+        "id_duplicates_sent_to_review": int(len(id_review)), "cells_imputed": len(imputed_cells),
+        "non_missing_cells_changed": int(changed_nonmissing), "outliers_flagged": sum(v["count"] for v in outlier_details.values()),
+        "potential_outliers_flagged": sum(v["count"] for v in outlier_details.values()),
+        "outlier_details": outlier_details, "column_types": {str(k): v for k, v in types.items()},
+        "missing_tokens_found": token_count, "missing_values_before": sum(missing_counts.values()),
+        "missing_values_after": int(sum(_missing_mask(df[c]).sum() for c in df.columns)),
+        "cleaned_missing_values": int(sum(_missing_mask(df[c]).sum() for c in df.columns)),
+        "invalid_values_handled": 0, "invalid_dates_blanked": 0,
+        "missing_values_filled": len(imputed_cells), "missing_values_handled": len(imputed_cells) + token_count,
+        "imputable_columns": [str(c) for c in df.columns if types[c] not in {"id", "datetime"}],
+        "cleaning_actions": actions, "cleaning_report": report_rows,
+        "missing_by_column": {str(k): v for k, v in missing_counts.items()},
+        "outlier_treatment": bool(outlier_treatment),
     }
-    return df, report
+    if output_dir is not None:
+        outdir = Path(output_dir)
+        outdir.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(report_rows, columns=["row_index", "column", "original_value", "new_value", "reason"]).to_csv(outdir / "cleaning_report.csv", index=False)
+        id_review.to_csv(outdir / "duplicate_id_review.csv", index=False)
+    return df, summary
 
 
-def changed_cells(before: pd.DataFrame, after: pd.DataFrame, limit: int = 200) -> list[dict]:
+def changed_cells(before: pd.DataFrame, after: pd.DataFrame, limit: int | None = None) -> list[dict]:
     result = []
-    common_columns = before.columns.intersection(after.columns)
-    common_indices = before.index.intersection(after.index)
-    for index in common_indices:
-        for column in common_columns:
+    for index in before.index:
+        for column in before.columns.intersection(after.columns):
+            if index not in after.index:
+                continue
             old, new = before.at[index, column], after.at[index, column]
-            same = (pd.isna(old) and pd.isna(new)) or str(old) == str(new)
-            if not same:
-                result.append({"row": int(index) + 1 if isinstance(index, int) else str(index), "column": str(column), "before": "" if pd.isna(old) else str(old), "after": "" if pd.isna(new) else str(new)})
-                if len(result) >= limit:
+            if not _same_value(old, new):
+                result.append({"row": index, "column": str(column), "before": "" if pd.isna(old) else str(old), "after": "" if pd.isna(new) else str(new)})
+                if limit is not None and len(result) >= limit:
                     return result
     return result

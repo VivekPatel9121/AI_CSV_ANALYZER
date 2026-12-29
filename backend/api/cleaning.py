@@ -37,27 +37,32 @@ def _read_dataframe(path: str | Path) -> pd.DataFrame:
     delimiter = _detect_delimiter(sample)
     if path.stat().st_size > settings.max_upload_size_bytes:
         raise HTTPException(status_code=400, detail={"code": "FILE_TOO_LARGE", "message": f"File is too large. Maximum allowed size is {settings.max_upload_size_mb} MB."})
-    df = pd.read_csv(path, sep=delimiter, encoding=encoding, keep_default_na=False, na_values=[""], on_bad_lines="error")
+    # Preserve lexical cell values (notably leading zeros and exact category spelling).
+    # The cleaner performs explicit type inference after it has built the missing mask.
+    df = pd.read_csv(path, sep=delimiter, encoding=encoding, keep_default_na=False, dtype=object, on_bad_lines="error")
     if len(df) > settings.max_rows:
         raise HTTPException(status_code=400, detail={"code": "FILE_TOO_LARGE", "message": f"The CSV has more than {settings.max_rows:,} rows, which exceeds the supported limit."})
     return df
 
 
 def _quality_report(df: pd.DataFrame) -> dict:
+    from backend.services.data_cleaner import _missing_mask
+
     total_rows = int(len(df))
     total_cols = int(len(df.columns))
-    missing_values = int(df.isna().sum().sum())
+    missing_masks = {column: _missing_mask(df[column]) for column in df.columns}
+    missing_values = int(sum(mask.sum() for mask in missing_masks.values()))
     missing_by_column = {}
     for column in df.columns:
-        count = int(df[column].isna().sum())
+        count = int(missing_masks[column].sum())
         missing_by_column[str(column)] = {
             "total_rows": total_rows,
             "missing_values": count,
             "missing_percentage": round((count / total_rows * 100) if total_rows else 0.0, 2),
-            "unique_values": int(df[column].nunique(dropna=True)),
+            "unique_values": int(df.loc[~missing_masks[column], column].nunique(dropna=True)),
         }
     duplicate_rows = int(df.duplicated().sum())
-    columns_with_missing = [str(col) for col in df.columns if df[col].isna().any()]
+    columns_with_missing = [str(col) for col in df.columns if missing_masks[col].any()]
     dtypes = {str(k): str(v) for k, v in df.dtypes.items()}
     duplicate_preview = df[df.duplicated(keep=False)].head(10).fillna("").astype(str).to_dict(orient="records")
 
@@ -269,6 +274,7 @@ def _apply_operations(source: pd.DataFrame, operations: dict) -> pd.DataFrame:
     if not isinstance(operations, dict):
         raise HTTPException(status_code=400, detail={"code": "INVALID_OPERATIONS", "message": "Cleaning operations must be an object."})
     df = source.copy(deep=True)
+    from backend.services.data_cleaner import _missing_mask
     remove_columns = operations.get("remove_columns", [])
     if remove_columns:
         df = df.drop(columns=[column for column in remove_columns if column in df.columns], errors="ignore")
@@ -280,7 +286,8 @@ def _apply_operations(source: pd.DataFrame, operations: dict) -> pd.DataFrame:
             raise HTTPException(status_code=400, detail={"code": "MISSING_COLUMNS_REQUIRED", "message": "Select at least one column for missing-value removal."})
         columns = [column for column in (selected or df.columns.tolist()) if column in df.columns]
         if columns:
-            df = df.dropna(subset=columns)
+            missing_rows = pd.DataFrame({column: _missing_mask(df[column]) for column in columns}, index=df.index).any(axis=1)
+            df = df.loc[~missing_rows]
 
     fills = operations.get("fill_missing")
     if isinstance(fills, dict):
@@ -289,24 +296,28 @@ def _apply_operations(source: pd.DataFrame, operations: dict) -> pd.DataFrame:
         column, method = fill.get("column"), fill.get("method")
         if not column or column not in df.columns:
             continue
-        series = df[column]
+        series = df[column].copy()
+        missing = _missing_mask(series)
         numeric = pd.to_numeric(series, errors="coerce")
         if method in {"mean", "median", "zero"}:
-            invalid = series.notna() & numeric.isna()
+            invalid = ~missing & numeric.isna()
             if invalid.any():
                 raise HTTPException(status_code=400, detail={"code": "INVALID_NUMERIC_VALUES", "message": f"{int(invalid.sum())} non-missing values in '{column}' are not numeric."})
-            value = {"mean": numeric.mean(), "median": numeric.median(), "zero": 0}[method]
+            valid_numeric = numeric.loc[~missing]
+            value = {"mean": valid_numeric.mean(), "median": valid_numeric.median(), "zero": 0}[method]
             if pd.isna(value):
                 raise HTTPException(status_code=400, detail={"code": "NO_NUMERIC_VALUES", "message": f"Column '{column}' has no numeric values."})
-            df[column] = numeric.fillna(float(value))
+            if series.dtype == object:
+                series = series.astype(object)
+            df[column] = series.mask(missing, float(value))
         elif method == "mode":
-            mode = series.dropna().mode()
+            mode = series.loc[~missing].mode()
             if not mode.empty:
-                df[column] = series.fillna(mode.iloc[0])
+                df[column] = series.mask(missing, mode.iloc[0])
         elif method == "custom":
-            df[column] = series.fillna(fill.get("value", ""))
+            df[column] = series.mask(missing, fill.get("value", ""))
         elif method == "unknown":
-            df[column] = series.fillna("Unknown")
+            df[column] = series.mask(missing, "Unknown")
         else:
             raise HTTPException(status_code=400, detail={"code": "INVALID_FILL_METHOD", "message": "Choose mean, median, zero, mode, custom or unknown."})
 
@@ -379,11 +390,11 @@ def _apply_operations(source: pd.DataFrame, operations: dict) -> pd.DataFrame:
     return df
 
 
-def _automatic_clean(source: pd.DataFrame, outlier_strategy: str = "cap") -> tuple[pd.DataFrame, dict]:
+def _automatic_clean(source: pd.DataFrame, outlier_strategy: str = "flag", outlier_treatment: bool = False, output_dir: str | Path | None = None) -> tuple[pd.DataFrame, dict]:
     """Apply deterministic cleanup rules to an in-memory copy."""
     from backend.services.data_cleaner import automatic_clean
 
-    return automatic_clean(source, outlier_strategy=outlier_strategy)
+    return automatic_clean(source, outlier_strategy=outlier_strategy, outlier_treatment=outlier_treatment, output_dir=output_dir)
 
 @router.post("/{job_id}/auto-clean")
 async def auto_clean_dataset(job_id: int, request: Request, db: Session = Depends(get_db)):
@@ -396,12 +407,13 @@ async def auto_clean_dataset(job_id: int, request: Request, db: Session = Depend
         payload = await request.json()
     except (ValueError, json.JSONDecodeError):
         payload = {}
-    outlier_strategy = payload.get("outlier_strategy", "cap") if isinstance(payload, dict) else "cap"
-    if outlier_strategy not in {"cap", "remove", "keep"}:
-        raise HTTPException(status_code=400, detail={"code": "INVALID_OUTLIER_ACTION", "message": "Outlier strategy must be cap, remove or keep."})
-    cleaned, report = _automatic_clean(source, outlier_strategy=outlier_strategy)
+    outlier_treatment = bool(payload.get("outlier_treatment", False)) if isinstance(payload, dict) else False
+    outlier_strategy = payload.get("outlier_strategy", "flag") if isinstance(payload, dict) else "flag"
+    if outlier_strategy not in {"flag", "cap", "remove", "keep"}:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_OUTLIER_ACTION", "message": "Outlier strategy must be flag, cap, remove or keep."})
+    cleaned, report = _automatic_clean(source, outlier_strategy=outlier_strategy, outlier_treatment=outlier_treatment, output_dir=settings.upload_dir)
     cleaned_path = resolve_safe_path(settings.upload_dir, f"cleaned_{job_id}.csv")
-    _formula_safe_dataframe(cleaned).to_csv(cleaned_path, index=False, na_rep="")
+    cleaned.to_csv(cleaned_path, index=False, na_rep="")
     record.cleaned_filename = cleaned_path.name
     record.original_row_count = len(source)
     record.cleaned_row_count = len(cleaned)
@@ -524,7 +536,7 @@ def apply_cleaning(job_id: int, payload: dict, request: Request, db: Session = D
     df = _apply_operations(source, operations)
 
     cleaned_path = resolve_safe_path(settings.upload_dir, f"cleaned_{job_id}.csv")
-    _formula_safe_dataframe(df).to_csv(cleaned_path, index=False, na_rep="")
+    df.to_csv(cleaned_path, index=False, na_rep="")
     record.cleaned_filename = cleaned_path.name
     record.cleaned_row_count = len(df)
     record.cleaning_operations = json.dumps({"dataset_id": _record_dataset_id(record), "operations": operations, "before_rows": original_rows, "after_rows": len(df)}, default=str)

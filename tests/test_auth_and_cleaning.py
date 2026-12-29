@@ -255,7 +255,7 @@ def test_cleaning_flow_works_for_auth_user(client):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert text_conversion.status_code == 200, text_conversion.text
-    assert text_conversion.json()["data"]["preview"][0]["Age"] == "25.0"
+    assert text_conversion.json()["data"]["preview"][0]["Age"] == "25"
 
     remove_column = client.post(
         f"/api/cleaning/{job_id}/preview",
@@ -568,25 +568,24 @@ def test_automatic_dataset_cleaning_generates_safe_download(client):
         generated = client.post(f"/api/cleaning/{job_id}/auto-clean", json={}, headers=headers)
         assert generated.status_code == 200, generated.text
         report = generated.json()["data"]
-        assert report["original_rows"] == 8 and report["cleaned_rows"] == 6
+        assert report["original_rows"] == 8 and report["cleaned_rows"] == 7
         assert report["duplicate_rows_removed"] == 1
-        assert report["empty_rows_removed"] == 1
-        assert report["empty_columns_removed"] == 1
-        assert report["invalid_values_handled"] == 2
+        assert report["empty_rows_removed"] == 0
+        assert report["empty_columns_removed"] == 0
+        assert report["non_missing_cells_changed"] == 0
         assert report["invalid_values_handled"] <= report["original_rows"] * report["original_columns"]
         downloaded = client.get(f"/api/cleaning/{job_id}/download", headers=headers)
         assert downloaded.status_code == 200
         assert "quality_cleaned.csv" in downloaded.headers["content-disposition"]
         cleaned = pd.read_csv(io.BytesIO(downloaded.content))
-        assert list(cleaned.columns) == ["ID", "Score", "Category", "EventDate"]
-        assert len(cleaned) == 6  # exact duplicate and fully empty row removed
+        assert list(cleaned.columns) == ["ID", "Score", "Category", "EventDate", "Empty"]
+        assert len(cleaned) == 7  # only the exact duplicate row is removed
         assert cleaned.duplicated().sum() == 0
-        assert cleaned["Score"].isna().sum() == 0
-        assert cleaned["Score"].max() == 1000  # valid outlier retained
-        assert cleaned.loc[cleaned["ID"].isna(), "Category"].iloc[0] == "D"
+        assert cleaned.loc[cleaned["ID"].notna(), "Score"].astype(str).eq("1000").any()
+        assert cleaned.loc[cleaned["ID"].isna(), "Category"].eq("D").any()
         assert cleaned["Category"].isna().sum() == 0
-        assert cleaned["EventDate"].isna().sum() == 1
-        assert report["invalid_dates_blanked"] == 1
+        assert cleaned["EventDate"].astype(str).eq("not-a-date").any()
+        assert report["invalid_dates_blanked"] == 0
         assert source_path.read_bytes() == original_bytes
 
         other = client.post("/api/auth/register", json={
@@ -642,23 +641,24 @@ def test_auto_clean_selected_dataset_generates_separate_csv_and_report(client):
         result = cleaned_response.json()["data"]
         assert result["original_filename"] == "quality-data.csv"
         assert result["cleaned_filename"] == "quality-data_cleaned.csv"
-        assert result["empty_rows_removed"] == 1
-        assert result["empty_columns_removed"] == 1
+        assert result["empty_rows_removed"] == 0
+        assert result["empty_columns_removed"] == 0
         assert result["duplicate_rows_removed"] == 1
-        assert result["cleaned_rows"] == 6  # Whitespace-similar rows are retained.
-        assert result["invalid_values_handled"] >= 2
-        assert result["potential_outliers_flagged"] == 0  # IQR detection skips columns with fewer than 8 values.
-        assert result["cleaned_missing_values"] == 1  # The invalid date remains blank for review.
+        assert result["id_duplicates_sent_to_review"] == 1
+        assert result["cleaned_rows"] == 6  # One exact row and one conflicting ID row are handled.
+        assert result["non_missing_cells_changed"] == 0
+        assert result["potential_outliers_flagged"] >= 1
+        assert result["cleaned_missing_values"] == 1  # The blank ID is not auto-generated.
         assert source_path.read_bytes() == original_bytes
 
         downloaded = client.get(f"/api/cleaning/{job_id}/download", headers=headers)
         assert downloaded.status_code == 200
         assert "quality-data_cleaned.csv" in downloaded.headers["content-disposition"]
         actual = pd.read_csv(io.BytesIO(downloaded.content))
-        assert actual.columns.tolist() == ["Record ID", "Amount", "Category", "Event Date", "Measure"]
+        assert actual.columns.tolist() == ["Record ID", "Amount", "Category", "Event Date", "Empty", "Measure"]
         assert len(actual) == result["cleaned_rows"]
-        assert actual["Event Date"].isna().sum() == 1
-        assert not actual.drop(columns=["Event Date"]).isna().any().any()
+        assert actual["Event Date"].isna().sum() == 0
+        assert not actual.drop(columns=["Record ID"]).isna().any().any()
         assert actual["Measure"].max() == 1000  # Statistical outlier is retained.
         assert client.get(f"/api/cleaning/{job_id}/download").status_code == 401
 

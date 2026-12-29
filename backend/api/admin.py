@@ -93,10 +93,19 @@ def get_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     details["datasets_uploaded"] = db.query(Dataset).filter(Dataset.owner_id == user.id).count()
     details["analyses_performed"] = db.query(UserActivity).filter(UserActivity.user_id == user.id, UserActivity.activity_type == "analysis").count()
     details["csv_cleaning_operations"] = db.query(DataCleaningHistory).filter(DataCleaningHistory.user_id == user.id, DataCleaningHistory.cleaned_filename.is_not(None)).count()
-    details["activity"] = [
-        {"type": item.activity_type, "details": item.activity_details, "created_at": item.created_at.isoformat() if item.created_at else None}
-        for item in repo.list_user_activities(db, user_id=user.id)
-    ]
+    datasets = (
+        db.query(Dataset)
+        .filter(Dataset.owner_id == user.id)
+        .order_by(Dataset.upload_timestamp.desc(), Dataset.id.desc())
+        .all()
+    )
+    seen_filenames = set()
+    details["csv_files"] = []
+    for dataset in datasets:
+        filename = dataset.original_filename
+        if filename not in seen_filenames:
+            seen_filenames.add(filename)
+            details["csv_files"].append({"original_filename": filename})
     return {"success": True, "data": details}
 
 

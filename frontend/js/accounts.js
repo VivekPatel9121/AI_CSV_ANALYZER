@@ -642,15 +642,15 @@
   function showAdminUser(id) {
     window.App.api.get("/api/admin/users/" + encodeURIComponent(id)).then(function (result) {
       var user = result.data;
-      var activities = (user.activity || []).map(function (activity) {
-        return "<li><strong>" + esc(activity.type) + "</strong> — " + esc(activity.details) + ' <span class="text-muted">(' + esc(formatDate(activity.created_at)) + ")</span></li>";
+      var csvFiles = (user.csv_files || []).map(function (file) {
+        return "<li>" + esc(file.original_filename) + "</li>";
       }).join("");
       document.getElementById("admin-user-details").innerHTML =
         "<p>Database ID: " + esc(user.id) + "</p>" +
         '<p><strong>' + esc(user.full_name) + "</strong> (" + esc(user.username) + ") · " + esc(user.email) + "</p>" +
         "<p>" + esc(user.datasets_uploaded) + " datasets · " + esc(user.analyses_performed) + " analyses · " + esc(user.csv_cleaning_operations) +
         " cleaning jobs · Last login: " + esc(formatDate(user.last_login_at)) + "</p>" +
-        (activities ? "<ul>" + activities + "</ul>" : '<p class="text-muted mb-0">No activity recorded.</p>');
+        (csvFiles ? "<ul>" + csvFiles + "</ul>" : '<p class="text-muted mb-0">No CSV files found.</p>');
     }).catch(function (error) { window.App.toast(error.message, "error"); });
   }
 
