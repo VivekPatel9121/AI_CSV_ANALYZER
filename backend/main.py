@@ -131,31 +131,6 @@ def create_app() -> FastAPI:
                     detail = exc.detail if isinstance(exc.detail, dict) else {"code": "AUTH_REQUIRED", "message": str(exc.detail)}
                     return JSONResponse(status_code=exc.status_code, content={"success": False, "error": detail})
 
-        if request.method != "OPTIONS" and path.startswith("/api/") and path != "/api/health":
-            if not settings.app_access_token:
-                client_host = request.client.host if request.client else None
-                if settings.is_production or not is_loopback_address(client_host):
-                    return JSONResponse(
-                        status_code=503,
-                        content={
-                            "success": False,
-                            "error": {
-                                "code": "ACCESS_TOKEN_NOT_CONFIGURED",
-                                "message": "The application access token is not configured.",
-                            },
-                        },
-                    )
-            elif not verify_app_access_token(request.headers.get("X-App-Access-Token")):
-                return JSONResponse(
-                    status_code=401,
-                    content={
-                        "success": False,
-                        "error": {
-                            "code": "APP_ACCESS_REQUIRED",
-                            "message": "Enter the workspace access token to continue.",
-                        },
-                    },
-                )
 
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
