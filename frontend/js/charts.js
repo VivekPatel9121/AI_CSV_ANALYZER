@@ -70,6 +70,18 @@
     return labels.map(colorForCategory);
   }
 
+  function formatCurrency(value, currencyCode) {
+    var locale = { INR: "en-IN", USD: "en-US", EUR: "en-IE", GBP: "en-GB", AED: "en-AE" }[currencyCode];
+    try {
+      return Number(value).toLocaleString(locale, {
+        style: "currency", currency: currencyCode,
+        minimumFractionDigits: 2, maximumFractionDigits: 2
+      });
+    } catch (error) {
+      return Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+  }
+
   function refresh() {
     setGlobalDefaults();
     Object.keys(window.App.state.chartInstances).forEach(function (id) {
@@ -83,7 +95,7 @@
     });
   }
 
-  function baseConfig(type, labels, datasets, note) {
+  function baseConfig(type, labels, datasets, note, currencyCode, xCurrencyCode) {
     var tc = themeColors();
     var chartType = type === "area" ? "line" : type;
     var cfg = {
@@ -113,11 +125,17 @@
           legend: {
             labels: { color: tc.legend },
             display: datasets.length > 1 || chartType === "doughnut"
-          }
+          },
+          tooltip: { callbacks: { label: function (context) {
+            var label = context.dataset.label ? context.dataset.label + ": " : "";
+            var amount = currencyCode ? window.App.dashboard.fmtNumber(context.parsed.y !== undefined ? context.parsed.y : context.parsed, "currency", currencyCode) : context.formattedValue;
+            var xValue = xCurrencyCode && context.parsed.x !== undefined ? " (X: " + window.App.dashboard.fmtNumber(context.parsed.x, "currency", xCurrencyCode) + ")" : "";
+            return label + amount + xValue;
+          } } }
         },
         scales: (chartType === "doughnut" || chartType === "pie") ? {} : {
-          x: { ticks: { color: tc.tick, maxRotation: 45, autoSkip: true }, grid: { color: tc.grid } },
-          y: { ticks: { color: tc.tick }, grid: { color: tc.grid }, beginAtZero: true }
+          x: { ticks: { color: tc.tick, maxRotation: 45, autoSkip: true, callback: function (value) { var raw = this.getLabelForValue(value); return xCurrencyCode ? window.App.dashboard.fmtNumber(raw, "currency", xCurrencyCode) : raw; } }, grid: { color: tc.grid } },
+          y: { ticks: { color: tc.tick, callback: function (value) { return currencyCode ? window.App.dashboard.fmtNumber(value, "currency", currencyCode) : value; } }, grid: { color: tc.grid }, beginAtZero: true }
         }
       }
     };
@@ -208,7 +226,7 @@
         if (sequence !== autoRenderSequence || datasetId !== window.App.state.currentDatasetId) return;
         var labels = data.labels || [];
         var series = mapChartSeries(data);
-        var cfg = baseConfig(mapChartType(data.chart_type), labels, series, data.note || p.note || "");
+        var cfg = baseConfig(mapChartType(data.chart_type), labels, series, data.note || p.note || "", data.currency_code, data.x_currency_code);
         makeChart("auto-chart-" + i, cfg);
       }).catch(function (err) {
         if (sequence !== autoRenderSequence || datasetId !== window.App.state.currentDatasetId) return;
@@ -266,7 +284,7 @@
     }).then(function (data) {
       document.getElementById("chart-custom-wrap").hidden = false;
       document.getElementById("chart-custom-note").textContent = data.note + (data.sampled ? " (sampled)" : "");
-      var cfg = baseConfig(mapChartType(data.chart_type), data.labels || [], mapChartSeries(data), data.note || "");
+      var cfg = baseConfig(mapChartType(data.chart_type), data.labels || [], mapChartSeries(data), data.note || "", data.currency_code, data.x_currency_code);
       makeChart("chart-custom", cfg);
     }).catch(function (err) {
       window.App.toast(err.message, "error");
@@ -299,6 +317,7 @@
     buildCustomChart: buildCustomChart,
     baseConfig: baseConfig,
     colorsForCategories: colorsForCategories,
+    formatCurrency: formatCurrency,
     PALETTE: PALETTE
   };
 })();

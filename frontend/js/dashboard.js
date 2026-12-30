@@ -6,22 +6,24 @@
     return window.App.escapeHtml(value);
   }
 
-  function fmtNumber(value, format) {
+  function fmtNumber(value, format, currencyCode) {
     if (value === null || value === undefined || value === "") return "—";
     var n = typeof value === "number" ? value : Number(value);
     if (isNaN(n)) return String(value);
-    if (format === "currency") {
-      return n.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+    if (format === "currency" && currencyCode) {
+      if (window.App.charts && window.App.charts.formatCurrency) {
+        return window.App.charts.formatCurrency(n, currencyCode);
+      }
     }
     if (Math.abs(n) >= 1000000) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
     if (Math.abs(n) >= 100) return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
     return n.toLocaleString(undefined, { maximumFractionDigits: 3 });
   }
 
-  function fmtValue(value, format) {
+  function fmtValue(value, format, currencyCode) {
     if (value === null || value === undefined || value === "") return "—";
     if (typeof value === "boolean") return value ? "true" : "false";
-    return fmtNumber(value, format);
+    return fmtNumber(value, format, currencyCode);
   }
 
   function typeBadge(type) {
@@ -99,12 +101,14 @@
       if (/^(sum|average)\b/i.test(label) && kpi.column && !/\b(revenue|price|cost|amount|sales|salary|income|total)\b/i.test(kpi.column)) {
         label = label.replace(/^sum\b/i, "Sum of").replace(/^average\b/i, "Average of") + " " + kpi.column;
       }
-      var money = /\b(revenue|price|cost|amount|sales|salary|income|total)\b/i.test((kpi.column || "") + " " + label);
+      var shown = typeof kpi.value === "number" && isFinite(kpi.value)
+        ? kpi.value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+        : fmtValue(kpi.value, kpi.format);
       return (
         '<div class="kpi-card">' +
         '<div class="kpi-icon" style="background:' + color + "1f;color:" + color + '"><i class="bi bi-' + icon + '"></i></div>' +
         '<div class="kpi-label" title="' + esc(label) + '">' + esc(label) + "</div>" +
-        '<div class="kpi-value" title="' + esc(fmtValue(kpi.value, money ? "currency" : kpi.format === "currency" && !money ? "number" : kpi.format)) + '">' + esc(fmtValue(kpi.value, money ? "currency" : kpi.format === "currency" && !money ? "number" : kpi.format)) + "</div>" +
+        '<div class="kpi-value" title="' + esc(shown) + '">' + esc(shown) + "</div>" +
         (kpi.hint ? '<div class="kpi-hint">' + esc(kpi.hint) + "</div>" : "") +
         "</div>"
       );
@@ -220,19 +224,25 @@
   function renderPreview() {
     var id = window.App.state.currentDatasetId;
     if (!id) return;
+    var analysis = window.App.state.currentAnalysis || {};
+    var monetaryColumns = (analysis.metadata || {}).monetary_columns || [];
+    var currencyByColumn = (analysis.metadata || {}).currency_by_column || {};
     var wrap = document.getElementById("preview-table-wrap");
     var metaEl = document.getElementById("preview-meta");
     wrap.innerHTML = '<div class="skeleton" style="height:220px"></div>';
 
     window.App.api.get("/api/datasets/" + id + "/preview", { query: { offset: previewOffset, limit: previewLimit } })
       .then(function (data) {
+        if (id !== window.App.state.currentDatasetId) return;
         metaEl.innerHTML = '<span class="badge-soft badge-text">' + data.total_rows.toLocaleString() + " rows</span> <span class='badge-soft badge-numeric'>" + data.headers.length + " columns</span>";
 
         var html = '<table class="table"><thead><tr><th>#</th>' +
           data.headers.map(function (h) { return "<th>" + esc(h) + "</th>"; }).join("") + "</tr></thead><tbody>" +
           data.rows.map(function (row) {
-            return "<tr><td>" + row.index + "</td>" + row.cells.map(function (c) {
-              var text = c === null || c === undefined ? '<span class="text-muted">NULL</span>' : esc(String(c));
+            return "<tr><td>" + row.index + "</td>" + row.cells.map(function (c, columnIndex) {
+              var columnName = data.headers[columnIndex];
+              var isMoney = monetaryColumns.indexOf(columnName) >= 0;
+              var text = c === null || c === undefined ? '<span class="text-muted">NULL</span>' : esc(isMoney ? fmtNumber(c, "currency", currencyByColumn[columnName]) : String(c));
               return "<td>" + text + "</td>";
             }).join("") + "</tr>";
           }).join("") + "</tbody></table>";
@@ -284,17 +294,17 @@
         Object.keys(numeric).map(function (name) {
           var s = numeric[name];
           return "<tr>" +
-            "<td><b>" + esc(name) + "</b></td>" +
+            "<td><b>" + esc(name) + "</b>" + currencySelector(name, analysis) + "</td>" +
             "<td>" + fmtNumber(s.count) + "</td>" +
-            "<td>" + fmtNumber(s.mean) + "</td>" +
-            "<td>" + fmtNumber(s.median) + "</td>" +
-            "<td>" + fmtNumber(s.std) + "</td>" +
-            "<td>" + fmtNumber(s.min) + "</td>" +
-            "<td>" + fmtNumber(s.q1) + "</td>" +
-            "<td>" + fmtNumber(s.q3) + "</td>" +
-            "<td>" + fmtNumber(s.max) + "</td>" +
-            "<td>" + fmtNumber(s.sum) + "</td>" +
-            "<td>" + fmtNumber(s.outliers) + "</td></tr>";
+            "<td>" + fmtNumber(s.mean, "currency", (analysis.metadata.currency_by_column || {})[name]) + "</td>" +
+            "<td>" + fmtNumber(s.median, "currency", (analysis.metadata.currency_by_column || {})[name]) + "</td>" +
+            "<td>" + fmtNumber(s.std, "currency", (analysis.metadata.currency_by_column || {})[name]) + "</td>" +
+            "<td>" + fmtNumber(s.min, "currency", (analysis.metadata.currency_by_column || {})[name]) + "</td>" +
+            "<td>" + fmtNumber(s.q1, "currency", (analysis.metadata.currency_by_column || {})[name]) + "</td>" +
+            "<td>" + fmtNumber(s.q3, "currency", (analysis.metadata.currency_by_column || {})[name]) + "</td>" +
+            "<td>" + fmtNumber(s.max, "currency", (analysis.metadata.currency_by_column || {})[name]) + "</td>" +
+            "<td>" + fmtNumber(s.sum, "currency", (analysis.metadata.currency_by_column || {})[name]) + "</td>" +
+            "<td>" + fmtNumber(s.outliers, "integer") + "</td></tr>";
         }).join("") + "</tbody></table></div></div>";
     }
 
@@ -345,6 +355,31 @@
       blocks = '<div class="empty-state"><p>No statistics available.</p></div>';
     }
     body.innerHTML = blocks;
+    Array.prototype.forEach.call(body.querySelectorAll(".currency-select"), function (select) {
+      select.addEventListener("change", function () {
+        var map = Object.assign({}, analysis.metadata.currency_by_column || {});
+        map[select.getAttribute("data-column")] = select.value || null;
+        select.disabled = true;
+        window.App.api.post("/api/datasets/" + window.App.state.currentDatasetId + "/currency", { currency_by_column: map })
+          .then(function (response) {
+            analysis.metadata.currency_by_column = response.currency_by_column;
+            analysis.kpis.forEach(function (kpi) { if (kpi.column) kpi.currency_code = response.currency_by_column[kpi.column] || null; });
+            if (response.insights) analysis.insights = response.insights;
+            renderOverview();
+            window.App.insights.render();
+            renderStatistics();
+          })
+          .catch(function (error) { window.App.toast(error.message, "error"); renderStatistics(); })
+          .finally(function () { select.disabled = false; });
+      });
+    });
+  }
+
+  function currencySelector(name, analysis) {
+    if ((analysis.metadata.monetary_columns || []).indexOf(name) < 0) return "";
+    var selected = (analysis.metadata.currency_by_column || {})[name] || "";
+    var options = [["", "Unknown"], ["INR", "INR"], ["USD", "USD"], ["EUR", "EUR"], ["GBP", "GBP"], ["AED", "AED"]];
+    return '<select class="form-select form-select-sm d-inline-block ms-2 currency-select" style="width:auto" aria-label="Currency for ' + esc(name) + '" data-column="' + esc(name) + '">' + options.map(function (item) { return '<option value="' + item[0] + '"' + (selected === item[0] ? " selected" : "") + '>' + item[1] + "</option>"; }).join("") + "</select>";
   }
 
   document.addEventListener("DOMContentLoaded", function () {

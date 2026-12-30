@@ -58,6 +58,17 @@ def build_dataset_profile(
     lines.append("")
 
     semantics = analysis.get("semantics", {})
+    currency_map = (analysis.get("metadata") or {}).get("currency_by_column") or {}
+    monetary_columns = (analysis.get("metadata") or {}).get("monetary_columns") or []
+    lines.append("MONETARY CONTEXT")
+    if monetary_columns:
+        for name in monetary_columns:
+            code = currency_map.get(name)
+            lines.append(f"- {name}: {code if code else 'currency unknown; use neutral numeric formatting'}")
+    else:
+        lines.append("- No monetary columns were established.")
+    lines.append("Do not infer currency from user location or assume USD/INR when it is unknown.")
+    lines.append("")
     detected = {k: v for k, v in semantics.items() if v}
     if detected:
         lines.append("DETECTED SEMANTIC COLUMNS")

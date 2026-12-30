@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.utils.logging import get_logger
+from backend.services.currency import format_currency
 
 logger = get_logger("insights")
 
@@ -40,6 +41,7 @@ def generate_insights(analysis: dict[str, Any]) -> dict[str, Any]:
     rows = metadata.get("row_count", 0)
 
     numeric = stats.get("numeric", {})
+    currency_map = metadata.get("currency_by_column") or {}
     categorical = stats.get("categorical", {})
     dates = stats.get("date", {})
 
@@ -87,12 +89,14 @@ def generate_insights(analysis: dict[str, Any]) -> dict[str, Any]:
     for name, s in list(numeric.items())[:6]:
         if s.get("count", 0) == 0:
             continue
+        currency = currency_map.get(name)
+        formatter = lambda value: format_currency(value, currency) if currency else _fmt(value)
         insights.append({
             "category": "statistics",
             "severity": "info",
             "title": f"Range of {name}",
-            "message": f"'{name}' ranges from {_fmt(s.get('min'))} to {_fmt(s.get('max'))} "
-                       f"(mean {_fmt(s.get('mean'))}, median {_fmt(s.get('median'))}).",
+            "message": f"'{name}' ranges from {formatter(s.get('min'))} to {formatter(s.get('max'))} "
+                       f"(mean {formatter(s.get('mean'))}, median {formatter(s.get('median'))}).",
         })
 
     # --- Outliers ---
@@ -115,12 +119,22 @@ def generate_insights(analysis: dict[str, Any]) -> dict[str, Any]:
 
     if revenue_col and revenue_col in numeric:
         r = numeric[revenue_col]
+        currency = (metadata.get("currency_by_column") or {}).get(revenue_col)
+        amount = format_currency(r.get("sum"), currency)
+        average = format_currency(r.get("mean"), currency)
         insights.append({
             "category": "business",
             "severity": "info",
             "title": f"Total {revenue_col}",
-            "message": f"Sum of '{revenue_col}' is {_fmt(r.get('sum'))} across {r.get('count', 0):,} non-empty rows.",
+            "message": f"Sum of '{revenue_col}' is {amount} across {r.get('count', 0):,} non-empty rows.",
             "metric": r.get("sum"),
+        })
+        insights.append({
+            "category": "business",
+            "severity": "info",
+            "title": f"Average {revenue_col}",
+            "message": f"Average '{revenue_col}' is {average} across {r.get('count', 0):,} non-empty rows.",
+            "metric": r.get("mean"),
         })
 
     if quantity_col and quantity_col in numeric:

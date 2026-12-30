@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import hashlib
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
@@ -150,6 +152,15 @@ def run_analysis_pipeline(db: Session, dataset) -> dict:
     except Exception as exc:  # noqa: BLE001
         logger.exception("Analysis failed for dataset %s", dataset.id)
         raise CsvAnalysisError("ANALYSIS_FAILED", "The dataset could not be analyzed due to an unexpected error.") from exc
+
+    # This named, established Diwali sales sample stores Amount in INR.
+    # Keep the exception dataset-specific; all other unmarked datasets stay unknown.
+    if Path(dataset.original_filename).name.casefold() == "diwali_sales_data.csv":
+        metadata = analysis.setdefault("metadata", {})
+        currencies = metadata.setdefault("currency_by_column", {})
+        for column in metadata.get("monetary_columns", []):
+            if column.strip().casefold() == "amount":
+                currencies[column] = "INR"
 
     insights_payload = generate_insights(analysis)
     analysis["insights"] = insights_payload

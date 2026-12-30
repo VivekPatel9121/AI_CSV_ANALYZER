@@ -16,3 +16,15 @@ def test_api_handles_only_expired_or_invalid_user_tokens_as_session_expiry():
     assert 'removeItem("acs_user_auth_token")' in source
     assert 'Your session expired. Please sign in again.' in source
     assert 'window.location.hash = "#/login"' in source
+
+
+def test_overview_kpis_use_neutral_locale_numbers():
+    source = (Path(__file__).resolve().parents[1] / "frontend/js/dashboard.js").read_text(encoding="utf-8")
+    start = source.index("function renderOverview()")
+    end = source.index("// Column types", start)
+    overview = source[start:end]
+    assert "USD" not in overview
+    assert 'style: "currency"' not in source
+    assert 'style: "currency"' not in overview
+    assert "var money =" not in overview
+    assert "maximumFractionDigits: 2" in overview

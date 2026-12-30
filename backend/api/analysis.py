@@ -21,6 +21,7 @@ from backend.schemas.analysis import (
     ChartDataRequest,
     ChartDataResponse,
     ChartSeries,
+    CurrencySettingsRequest,
 )
 from backend.schemas.common import error_detail
 from backend.services.ai_context import build_chat_context, insight_system_instructions
@@ -52,6 +53,11 @@ def _load_dataset_and_analysis(db: Session, dataset_id: int):
         analysis, _record = repo.load_full_analysis(db, dataset_id)
     except repo.NotFoundError as exc:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    metadata = analysis.setdefault("metadata", {})
+    if "monetary_columns" not in metadata:
+        from backend.services.currency import monetary_columns
+        metadata["monetary_columns"] = monetary_columns(analysis.get("semantics", {}))
+    metadata.setdefault("currency_by_column", {name: None for name in metadata["monetary_columns"]})
     analysis.setdefault("dataset", {
         "id": dataset.id,
         "original_filename": dataset.original_filename,
@@ -98,6 +104,38 @@ def get_insights(
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     _stats, _quality, insights = repo.load_analysis_data(_analysis_record)
     return {"success": True, "data": insights}
+
+
+@router.post("/datasets/{dataset_id}/currency")
+def set_dataset_currency(
+    dataset_id: int,
+    body: CurrencySettingsRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Persist explicit currency choices in this dataset's analysis metadata."""
+    dataset, analysis = _load_dataset_and_analysis(db, dataset_id)
+    ensure_dataset_access(dataset, request)
+    metadata = analysis.setdefault("metadata", {})
+    allowed_columns = set(metadata.get("monetary_columns") or [])
+    allowed_codes = {"INR", "USD", "EUR", "GBP", "AED"}
+    if any(
+        column not in allowed_columns or (code is not None and code not in allowed_codes)
+        for column, code in body.currency_by_column.items()
+    ):
+        raise HTTPException(status_code=400, detail=error_detail("INVALID_CURRENCY", "Currency settings must use detected monetary columns and supported currency codes."))
+    current = dict(metadata.get("currency_by_column") or {})
+    current.update(body.currency_by_column)
+    metadata["currency_by_column"] = current
+    analysis["kpis"] = [dict(kpi, currency_code=current.get(kpi.get("column"))) if kpi.get("format") == "currency" else kpi for kpi in analysis.get("kpis", [])]
+    from backend.services.insights import generate_insights
+    analysis["insights"] = generate_insights(analysis)
+    record = repo.get_analysis(db, dataset_id)
+    record.raw = json.dumps(analysis, default=str)
+    record.insights = json.dumps(analysis["insights"], default=str)
+    record.summary = analysis["insights"].get("summary", record.summary)
+    db.commit()
+    return {"success": True, "currency_by_column": current, "insights": analysis["insights"]}
 
 
 # --------------------------------------------------------------------------- #
@@ -283,6 +321,11 @@ def chart_data(
         raise HTTPException(status_code=404, detail={"code": "SOURCE_FILE_MISSING", "message": "The dataset source file is missing or unreadable."}) from exc
     df = load.df
     df.columns = [str(c) for c in df.columns]
+    try:
+        stored_analysis, _record = repo.load_full_analysis(db, dataset_id)
+    except repo.NotFoundError:
+        stored_analysis = {}
+    currencies = (stored_analysis.get("metadata") or {}).get("currency_by_column") or {}
 
     chart_type = payload.chart_type
     x = payload.x
@@ -291,11 +334,16 @@ def chart_data(
     aggregate = payload.aggregate
     limit = payload.limit
 
-    return _build_chart(df, chart_type, x, y, value, aggregate, limit)
+    currency_col = value or y
+    result = _build_chart(df, chart_type, x, y, value, aggregate, limit, currencies.get(currency_col))
+    if chart_type == "scatter":
+        result.x_currency_code = currencies.get(x)
+    return result
 
 
-def _build_chart(df, chart_type: str, x, y, value, aggregate: str, limit: int) -> ChartDataResponse:
+def _build_chart(df, chart_type: str, x, y, value, aggregate: str, limit: int, currency_code: str | None = None) -> ChartDataResponse:
     from backend.services.csv_analyzer import _coerce_numeric, _coerce_date, _to_python
+    from backend.services.currency import format_currency
 
     columns = list(df.columns)
 
@@ -308,12 +356,18 @@ def _build_chart(df, chart_type: str, x, y, value, aggregate: str, limit: int) -
         if series.empty:
             raise HTTPException(status_code=400, detail=error_detail("NO_DATA", "The selected column has no numeric values."))
         counts, edges = __import__("numpy").histogram(series, bins=min(30, max(5, int(series.nunique() ** 0.5))))
+        labels = [
+            f"{format_currency(edges[i], currency_code)} - {format_currency(edges[i + 1], currency_code)}"
+            if currency_code else f"{edges[i]:.2g} - {edges[i + 1]:.2g}"
+            for i in range(len(counts))
+        ]
         labels = [f"{edges[i]:.2g} – {edges[i+1]:.2g}" for i in range(len(counts))]
         return ChartDataResponse(
             chart_type="histogram",
             labels=[_to_python(l) for l in labels],
             datasets=[ChartSeries(label=f"{col} frequency", data=[int(c) for c in counts])],
             note=f"Distribution of {col}",
+            x_currency_code=currency_code,
         )
 
     # ---- scatter -------------------------------------------------------- #
@@ -331,6 +385,7 @@ def _build_chart(df, chart_type: str, x, y, value, aggregate: str, limit: int) -
             datasets=[ChartSeries(label=y, data=[_to_python(sy.iloc[i]) for i in idx])],
             sampled=sampled,
             note=f"Scatter of {y} vs {x}" + (" (sampled)" if sampled else ""),
+            currency_code=currency_code,
         )
 
     # ---- categorical / date grouping ----------------------------------- #
@@ -381,6 +436,7 @@ def _build_chart(df, chart_type: str, x, y, value, aggregate: str, limit: int) -
         labels=[_to_python(v) for v in grouped[group_col].tolist()],
         datasets=[ChartSeries(label=label, data=[_to_python(v) for v in grouped["_v"].tolist()])],
         note=label,
+        currency_code=currency_code if aggregate != "count" else None,
     )
 
 

@@ -19,6 +19,7 @@ import pandas as pd
 
 from backend.config import settings
 from backend.utils.logging import get_logger
+from backend.services.currency import currency_for_column, monetary_columns
 
 logger = get_logger("csv_analyzer")
 
@@ -573,8 +574,8 @@ def build_kpis(df: pd.DataFrame, semantics: dict[str, str | None], statistics: d
         revenue_series = _coerce_numeric(df[revenue_col])
         total_rev = revenue_series.sum()
         avg_rev = revenue_series.mean()
-        kpis.append({"label": "Total Revenue", "value": _to_python(total_rev), "icon": "cash", "hint": f"Sum of {revenue_col}", "format": "currency"})
-        kpis.append({"label": "Average Revenue", "value": _to_python(avg_rev), "icon": "graph-up", "hint": f"Mean of {revenue_col}", "format": "currency"})
+        kpis.append({"label": "Total Revenue", "column": revenue_col, "value": _to_python(total_rev), "icon": "cash", "hint": f"Sum of {revenue_col}", "format": "number"})
+        kpis.append({"label": "Average Revenue", "column": revenue_col, "value": _to_python(avg_rev), "icon": "graph-up", "hint": f"Mean of {revenue_col}", "format": "number"})
 
     if quantity_col and quantity_col in numeric:
         total_qty = _coerce_numeric(df[quantity_col]).sum()
@@ -619,6 +620,8 @@ def analyze_file(path: Path) -> dict[str, Any]:
     statistics = compute_statistics(df, types)
     quality = assess_quality(df, types, statistics)
     semantics = detect_semantics(df, types)
+    money_columns = monetary_columns(semantics)
+    currencies = {name: currency_for_column(name, df[name]) for name in money_columns}
     correlations = compute_correlations(df, types)
     kpis = build_kpis(df, semantics, statistics, quality)
 
@@ -653,6 +656,8 @@ def analyze_file(path: Path) -> dict[str, Any]:
             "column_count": int(df.shape[1]),
             "encoding": load.encoding,
             "delimiter": load.delimiter,
+            "monetary_columns": money_columns,
+            "currency_by_column": currencies,
         },
         "columns": column_info,
         "quality": quality,

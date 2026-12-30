@@ -52,10 +52,16 @@ class ChartDataResponse(BaseModel):
     datasets: list[ChartSeries]
     sampled: bool = False
     note: str = ""
+    currency_code: str | None = None
+    x_currency_code: str | None = None
 
 
 class AiInsightsRequest(BaseModel):
     dataset_id: int
+
+
+class CurrencySettingsRequest(BaseModel):
+    currency_by_column: dict[str, str | None]
 
 
 class AiInsightsResponse(BaseModel):

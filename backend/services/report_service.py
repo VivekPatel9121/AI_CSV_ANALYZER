@@ -22,6 +22,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from backend.utils.logging import get_logger
+from backend.services.currency import format_currency
 
 logger = get_logger("report_service")
 
@@ -234,10 +235,12 @@ def _executive_summary(story: list[Any], dataset: dict[str, Any], analysis: dict
         f"{quality.get('duplicate_rows', 0):,} duplicate rows)."
     )
 
-    kpi_map = {str(k.get("label")): k.get("value") for k in kpis}
+    kpi_map = {str(k.get("label")): k for k in kpis}
     for label in ("Total Revenue", "Total Quantity", "Top Category", "Best Category"):
-        if label in kpi_map and kpi_map[label] not in (None, ""):
-            findings.append(f"{label}: {_fmt(kpi_map[label])}.")
+        if label in kpi_map and kpi_map[label].get("value") not in (None, ""):
+            kpi = kpi_map[label]
+            value = format_currency(kpi["value"], kpi.get("currency_code")) if kpi.get("format") == "currency" else _fmt(kpi["value"])
+            findings.append(f"{label}: {value}.")
 
     correlations = analysis.get("correlations", [])
     for pair in correlations[:2]:
@@ -323,12 +326,13 @@ def _statistical_summary(story: list[Any], analysis: dict[str, Any], styles: dic
             ["Column", "Count", "Mean", "Median", "Std", "Min", "25%", "75%", "Max", "Sum", "Outliers"]
         ]
         for name, s in list(numeric.items())[:_MAX_COLUMNS]:
+            currency = (analysis.get("metadata") or {}).get("currency_by_column", {}).get(name)
             rows.append([
-                _safe(name), _fmt_number(s.get("count")), _fmt_number(s.get("mean")),
-                _fmt_number(s.get("median")), _fmt_number(s.get("std")),
-                _fmt_number(s.get("min")), _fmt_number(s.get("q1")),
-                _fmt_number(s.get("q3")), _fmt_number(s.get("max")),
-                _fmt_number(s.get("sum")), _fmt_number(s.get("outliers")),
+                _safe(name), _fmt_number(s.get("count")), format_currency(s.get("mean"), currency),
+                format_currency(s.get("median"), currency), format_currency(s.get("std"), currency),
+                format_currency(s.get("min"), currency), format_currency(s.get("q1"), currency),
+                format_currency(s.get("q3"), currency), format_currency(s.get("max"), currency),
+                format_currency(s.get("sum"), currency), _fmt_number(s.get("outliers")),
             ])
         _table(story, rows, styles)
 
@@ -636,7 +640,7 @@ def build_csv_summary(analysis: dict[str, Any]) -> bytes:
     """Return a CSV summary of column statistics as bytes."""
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["column", "inferred_type", "count", "missing", "unique", "mean", "median", "std", "min", "max", "sum"])
+    writer.writerow(["column", "inferred_type", "currency_code", "count", "missing", "unique", "mean", "median", "std", "min", "max", "sum"])
 
     def safe_cell(value: Any) -> Any:
         if isinstance(value, str):
@@ -650,6 +654,7 @@ def build_csv_summary(analysis: dict[str, Any]) -> bytes:
         row = [
             safe_cell(column.get("name")),
             safe_cell(column.get("inferred_type")),
+            (analysis.get("metadata") or {}).get("currency_by_column", {}).get(column.get("name")) or "",
             stats.get("count", ""),
             stats.get("missing", ""),
             column.get("unique_count", ""),
